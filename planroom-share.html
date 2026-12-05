@@ -747,7 +747,15 @@ hydrateExternalSync = async function hydrateConfluenceAndJira() {
 setTimeout(() => void hydrateExternalSync(), 0);
 setInterval(() => void hydrateExternalSync(), 7 * 24 * 60 * 60 * 1000);
   </script>
-  <script src="shared-config.js"></script>
+  <script>
+    window.PLANROOM_SHARED_CONFIG = {
+      supabaseUrl: 'https://qqyzkiesuzrwpojqbukd.supabase.co',
+      anonKey: 'sb_publishable_HtBV3xRXnnhxfRXR0Uc2DQ_97ZMwYaE',
+      tasksTable: 'planroom_tasks',
+      commentsTable: 'planroom_comments',
+      pollMs: 10000,
+    };
+  </script>
   <script src="shared-collaboration.js"></script>
   </body>
 </html>
