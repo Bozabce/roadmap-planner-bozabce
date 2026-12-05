@@ -5,5 +5,6 @@ window.PLANROOM_SHARED_CONFIG = {
   anonKey: 'sb_publishable_HtBV3xRXnnhxfRXR0Uc2DQ_97ZMwYaE',
   tasksTable: 'planroom_tasks',
   commentsTable: 'planroom_comments',
+  guestEstimatesTable: 'planroom_guest_estimates',
   pollMs: 10000,
 };

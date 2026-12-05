@@ -3,321 +3,173 @@
 
   const config = window.PLANROOM_SHARED_CONFIG || {};
   const STORAGE_KEY = 'planroom-features-v3';
-  const RESET_KEY = 'planroom-empty-reset-v1';
-  const configured = Boolean(
-    config.supabaseUrl &&
-    config.anonKey &&
-    !config.supabaseUrl.includes('YOUR_PROJECT_REF') &&
-    !config.anonKey.includes('YOUR_SUPABASE_ANON_KEY'),
-  );
+  const SESSION_KEY = 'planroom-owner-session-v1';
+  const configured = Boolean(config.supabaseUrl && config.anonKey && !String(config.supabaseUrl).includes('YOUR_PROJECT_REF'));
   const apiBase = configured ? `${String(config.supabaseUrl).replace(/\/$/, '')}/rest/v1` : '';
+  const authBase = configured ? `${String(config.supabaseUrl).replace(/\/$/, '')}/auth/v1` : '';
   const tasksTable = config.tasksTable || 'planroom_tasks';
   const commentsTable = config.commentsTable || 'planroom_comments';
+  const guestEstimatesTable = config.guestEstimatesTable || 'planroom_guest_estimates';
   const pollMs = Math.max(5000, Number(config.pollMs || 10000));
+  let session = null;
+  let user = null;
+  let isOwner = false;
   let syncInFlight = false;
   let localDirty = false;
   let pollTimer = null;
 
-  // На GitHub Pages нет локального bridge Jira/Confluence. Оставляем старые
-  // обработчики приложения рабочими, но не даём им превращать обычное
-  // сохранение общей задачи в ошибку 404. Реальная запись идёт ниже в Supabase.
-  function installStaticApiStubs() {
-    const nativeFetch = window.fetch.bind(window);
-    window.fetch = async (input, options = {}) => {
-      const url = typeof input === 'string' ? input : input?.url || '';
-      if (!url.startsWith('/api/')) return nativeFetch(input, options);
-      let body = {};
-      try { body = options.body ? JSON.parse(options.body) : {}; } catch { body = {}; }
-      if (url === '/api/sync' && options.method === 'POST') {
-        return new Response(JSON.stringify({ ok: true, sync: { feature: body, status: 'synced' } }), { status: 200, headers: { 'Content-Type': 'application/json' } });
-      }
-      if (url.startsWith('/api/sync/') && options.method !== 'POST') {
-        return new Response(JSON.stringify({ ok: true, sync: null }), { status: 200, headers: { 'Content-Type': 'application/json' } });
-      }
-      if (url === '/api/refresh-confluence' || url === '/api/sync-order') {
-        return new Response(JSON.stringify({ ok: true, updates: [], items: [], applied: false }), { status: 200, headers: { 'Content-Type': 'application/json' } });
-      }
-      return new Response(JSON.stringify({ ok: true }), { status: 200, headers: { 'Content-Type': 'application/json' } });
-    };
+  function jsonHeaders(prefer = '', token = '') {
+    return { apikey: config.anonKey, Authorization: `Bearer ${token || session?.access_token || config.anonKey}`, 'Content-Type': 'application/json', ...(prefer ? { Prefer: prefer } : {}) };
   }
-
-  function escapeHtml(value) {
-    return String(value ?? '')
-      .replace(/&/g, '&amp;')
-      .replace(/</g, '&lt;')
-      .replace(/>/g, '&gt;')
-      .replace(/"/g, '&quot;')
-      .replace(/'/g, '&#039;');
-  }
-
-  function headers(prefer = '') {
-    return {
-      apikey: config.anonKey,
-      Authorization: `Bearer ${config.anonKey}`,
-      'Content-Type': 'application/json',
-      ...(prefer ? { Prefer: prefer } : {}),
-    };
-  }
-
   async function request(path, options = {}) {
-    const response = await fetch(`${apiBase}${path}`, { ...options, headers: { ...headers(), ...(options.headers || {}) } });
-    const text = await response.text();
-    let body = null;
+    const response = await fetch(`${apiBase}${path}`, { ...options, headers: { ...jsonHeaders(), ...(options.headers || {}) } });
+    const text = await response.text(); let body = null;
     try { body = text ? JSON.parse(text) : null; } catch { body = text; }
-    if (!response.ok) {
-      const message = body?.message || body?.hint || body?.details || body?.error_description || body || `${response.status} ${response.statusText}`;
-      throw new Error(String(message));
-    }
+    if (!response.ok) throw new Error(String(body?.message || body?.hint || body?.details || body?.error_description || body || `${response.status} ${response.statusText}`));
     return body;
   }
-
-  function readLocalFeatures() {
-    try { return JSON.parse(localStorage.getItem(STORAGE_KEY) || '[]'); } catch { return []; }
+  async function authRequest(path, options = {}) {
+    const response = await fetch(`${authBase}${path}`, { ...options, headers: { ...jsonHeaders('', options.token || ''), ...(options.headers || {}) } });
+    const text = await response.text(); let body = null;
+    try { body = text ? JSON.parse(text) : null; } catch { body = text; }
+    if (!response.ok) throw new Error(String(body?.msg || body?.message || body?.error_description || body || `${response.status} ${response.statusText}`));
+    return body;
   }
-
-  function writeLocalFeatures(features) {
-    localStorage.setItem(RESET_KEY, 'applied');
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(features));
-  }
-
-  function localRows() {
-    return readLocalFeatures().map((payload, position) => ({ id: String(payload.id), payload, position }));
-  }
-
-  function remoteFeatures(rows) {
-    return [...rows]
-      .sort((left, right) => Number(left.position || 0) - Number(right.position || 0))
-      .map((row) => row.payload)
-      .filter((payload) => payload && payload.id);
-  }
-
-  function sameFeatures(left, right) {
-    return JSON.stringify(left) === JSON.stringify(right);
-  }
-
-  function setStatus(text, tone = '') {
-    const element = document.querySelector('#sharedStatus');
-    if (!element) return;
-    element.textContent = text;
-    element.dataset.tone = tone;
-    element.title = tone === 'error' ? text : '';
-  }
-
-  function addStatus() {
-    const title = document.querySelector('.toolbar-title');
-    if (!title || document.querySelector('#sharedStatus')) return;
-    const status = document.createElement('span');
-    status.id = 'sharedStatus';
-    status.className = 'shared-status';
-    title.append(status);
-  }
+  function escapeHtml(value) { return String(value ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#039;'); }
+  function setStatus(text, tone = '') { const element = document.querySelector('#sharedStatus'); if (!element) return; element.textContent = text; element.dataset.tone = tone; element.title = tone === 'error' ? text : ''; }
+  function showToastSafe(message) { if (typeof window.showToast === 'function') window.showToast(message); else console.warn(message); }
 
   function addSharedStyles() {
     if (document.querySelector('#sharedCollaborationStyles')) return;
-    const style = document.createElement('style');
-    style.id = 'sharedCollaborationStyles';
+    const style = document.createElement('style'); style.id = 'sharedCollaborationStyles';
     style.textContent = `
-      .shared-status{display:inline-flex;align-items:center;gap:5px;margin-left:10px;padding:4px 7px;border-radius:999px;background:#edf7ef;color:#4b8065;font:10px 'DM Mono',monospace;white-space:nowrap}
-      .shared-status:before{content:'';width:6px;height:6px;border-radius:50%;background:#49a675}
-      .shared-status[data-tone=busy]{background:#fff7df;color:#8a6a27}.shared-status[data-tone=busy]:before{background:#d39a2e}
-      .shared-status[data-tone=error]{background:#fff0ed;color:#ad574a}.shared-status[data-tone=error]:before{background:#cf5e4e}
-      .comments-panel{margin-top:20px;padding-top:17px;border-top:1px solid #e6ece7}
-      .comments-head{display:flex;align-items:baseline;justify-content:space-between;gap:12px;margin-bottom:9px}
-      .comments-head strong{font-size:12px;color:#34443e}.comments-head small{color:#91a09a;font-size:10px}
-      .comments-list{display:grid;gap:7px;max-height:220px;overflow:auto;margin-bottom:10px}
-      .comment-item{padding:8px 10px;border:1px solid #e8eee9;border-radius:7px;background:#fbfdfb}
-      .comment-meta{display:flex;justify-content:space-between;gap:10px;color:#82908a;font:9px 'DM Mono',monospace;margin-bottom:4px}.comment-author{font-weight:700;color:#4a7560}
-      .comment-body{color:#43524c;font-size:11px;line-height:1.45;white-space:pre-wrap;overflow-wrap:anywhere}
-      .comment-empty{padding:11px;border-radius:7px;background:#f7faf7;color:#97a39e;font-size:10px}
-      .comment-form{display:grid;grid-template-columns:170px 1fr auto;gap:7px;align-items:end}.comment-form label{display:grid;gap:4px}.comment-form label span{font-size:9px;color:#71807b;font-weight:700}.comment-form input,.comment-form textarea{width:100%;border:1px solid #dfe8e1;border-radius:6px;padding:8px;color:#34443e;background:#fff;font:11px inherit;outline-color:#79bb91}.comment-form textarea{min-height:36px;resize:vertical}.comment-form button{height:34px;border:0;border-radius:6px;padding:0 10px;background:#12383a;color:#fff;font-size:10px;cursor:pointer}.comment-form button:disabled{opacity:.5;cursor:wait}
-      @media(max-width:700px){.comment-form{grid-template-columns:1fr}.comment-form button{width:100%}.shared-status{margin-left:0;margin-top:5px}}
-    `;
-    document.head.append(style);
+      .shared-status{display:inline-flex;align-items:center;gap:5px;margin-left:10px;padding:4px 7px;border-radius:999px;background:#edf7ef;color:#4b8065;font:10px 'DM Mono',monospace;white-space:nowrap}.shared-status:before{content:'';width:6px;height:6px;border-radius:50%;background:#49a675}.shared-status[data-tone=busy]{background:#fff7df;color:#8a6a27}.shared-status[data-tone=busy]:before{background:#d39a2e}.shared-status[data-tone=error]{background:#fff0ed;color:#ad574a}.shared-status[data-tone=error]:before{background:#cf5e4e}
+      .owner-auth{display:inline-flex;align-items:center;gap:6px;margin-left:8px}.owner-auth button{border:1px solid #dce8df;border-radius:6px;background:#fff;color:#3d7259;padding:5px 8px;font:10px 'DM Mono',monospace;cursor:pointer}.owner-auth form{display:none;gap:5px}.owner-auth.open form{display:flex}.owner-auth input{width:205px;border:1px solid #dce8df;border-radius:6px;padding:5px 7px;font:10px 'DM Mono',monospace}.owner-auth small{color:#729080;font:10px 'DM Mono',monospace}.guest-only-note{display:none;margin:9px 0 0;padding:8px 10px;border-radius:7px;background:#f1f7ff;color:#5a7891;font-size:10px}.guest-mode .guest-only-note{display:block}.guest-mode #addButton,.guest-mode #importButton{display:none}.guest-mode .modal-note{display:none}.guest-mode #taskForm .form-field,.guest-mode #taskForm .form-divider,.guest-mode #taskForm .editor-shell,.guest-mode #taskForm .inline-check{opacity:.7}.guest-mode #taskForm .estimate-box.groomed{opacity:1;outline:2px solid #c6e3d0}.guest-mode #taskForm .estimate-box.groomed:before{content:'Можно изменить';display:block;color:#3d805e;font:9px 'DM Mono',monospace;text-transform:uppercase}.guest-mode [data-guest-disabled=true]{pointer-events:none;background:#f5f7f5;color:#9aa6a1}
+      .comments-panel{margin-top:20px;padding-top:17px;border-top:1px solid #e6ece7}.comments-head{display:flex;align-items:baseline;justify-content:space-between;gap:12px;margin-bottom:9px}.comments-head strong{font-size:12px;color:#34443e}.comments-head small{color:#91a09a;font-size:10px}.comments-list{display:grid;gap:7px;max-height:220px;overflow:auto;margin-bottom:10px}.comment-item{padding:8px 10px;border:1px solid #e8eee9;border-radius:7px;background:#fbfdfb}.comment-meta{display:flex;justify-content:space-between;gap:10px;color:#82908a;font:9px 'DM Mono',monospace;margin-bottom:4px}.comment-author{font-weight:700;color:#4a7560}.comment-body{color:#43524c;font-size:11px;line-height:1.45;white-space:pre-wrap;overflow-wrap:anywhere}.comment-empty{padding:11px;border-radius:7px;background:#f7faf7;color:#97a39e;font-size:10px}.comment-form{display:grid;grid-template-columns:170px 1fr auto;gap:7px;align-items:end}.comment-form label{display:grid;gap:4px}.comment-form label span{font-size:9px;color:#71807b;font-weight:700}.comment-form input,.comment-form textarea{width:100%;border:1px solid #dfe8e1;border-radius:6px;padding:8px;color:#34443e;background:#fff;font:11px inherit;outline-color:#79bb91}.comment-form textarea{min-height:36px;resize:vertical}.comment-form button{height:34px;border:0;border-radius:6px;padding:0 10px;background:#12383a;color:#fff;font-size:10px;cursor:pointer}.comment-form button:disabled{opacity:.5;cursor:wait}@media(max-width:700px){.comment-form{grid-template-columns:1fr}.comment-form button{width:100%}.owner-auth{margin-left:0;margin-top:5px}.owner-auth.open form{flex-wrap:wrap}}
+    `; document.head.append(style);
   }
 
-  function addCommentsPanel() {
-    const form = document.querySelector('#taskForm');
-    const actions = form?.querySelector('.modal-actions');
-    if (!form || !actions || document.querySelector('#commentsPanel')) return;
-    const panel = document.createElement('section');
-    panel.id = 'commentsPanel';
-    panel.className = 'comments-panel';
-    panel.hidden = true;
-    panel.innerHTML = `
-      <div class="comments-head"><strong>Комментарии</strong><small>Видны всем, у кого есть ссылка</small></div>
-      <div class="comments-list" id="commentsList"><div class="comment-empty">Загрузка комментариев…</div></div>
-      <form class="comment-form" id="commentForm">
-        <label><span>Ваше имя</span><input id="commentAuthor" maxlength="120" required placeholder="Например, Олег" /></label>
-        <label><span>Комментарий</span><textarea id="commentBody" maxlength="4000" required placeholder="Что нужно уточнить или изменить?"></textarea></label>
-        <button type="submit">Добавить</button>
-      </form>`;
-    form.insertBefore(panel, actions);
-    const author = localStorage.getItem('planroom-comment-author') || '';
-    document.querySelector('#commentAuthor').value = author;
-    document.querySelector('#commentForm').addEventListener('submit', submitComment);
+  function addStatusAndAuth() {
+    const title = document.querySelector('.toolbar-title'); if (!title) return;
+    if (!document.querySelector('#sharedStatus')) { const status = document.createElement('span'); status.id = 'sharedStatus'; status.className = 'shared-status'; title.append(status); }
+    if (document.querySelector('#ownerAuth')) return;
+    const auth = document.createElement('span'); auth.id = 'ownerAuth'; auth.className = 'owner-auth';
+    auth.innerHTML = `<button type="button" id="ownerAuthButton">Войти владельцу</button><form id="ownerAuthForm"><input id="ownerEmailInput" type="email" required placeholder="Email владельца" autocomplete="email"><button type="submit">Получить ссылку</button></form><small id="ownerAuthHint"></small>`;
+    title.append(auth);
+    auth.querySelector('#ownerAuthButton').addEventListener('click', () => auth.classList.toggle('open'));
+    auth.querySelector('#ownerAuthForm').addEventListener('submit', sendMagicLink);
   }
+  function addGuestNote() { const toolbar = document.querySelector('.toolbar'); if (toolbar && !document.querySelector('.guest-only-note')) { const note = document.createElement('div'); note.className = 'guest-only-note'; note.textContent = 'Вы вошли как коллега: можно менять только оценку разработчика и добавлять комментарии. Остальные данные доступны для просмотра.'; toolbar.parentNode.insertBefore(note, toolbar.nextSibling); } }
+  function readLocalFeatures() { try { return JSON.parse(localStorage.getItem(STORAGE_KEY) || '[]'); } catch { return []; } }
+  function writeLocalFeatures(features) { localStorage.setItem(STORAGE_KEY, JSON.stringify(features)); localStorage.setItem('planroom-remote-initialized-v2', '1'); }
+  function localRows() { return readLocalFeatures().map((payload, position) => ({ id: String(payload.id), payload, position })); }
+  function sameFeatures(left, right) { return JSON.stringify(left) === JSON.stringify(right); }
 
-  async function loadComments(taskId) {
-    const list = document.querySelector('#commentsList');
-    if (!list || !taskId || !configured) return;
-    list.innerHTML = '<div class="comment-empty">Загрузка комментариев…</div>';
-    try {
-      const rows = await request(`/${commentsTable}?task_id=eq.${encodeURIComponent(taskId)}&select=id,author,body,created_at&order=created_at.desc`);
-      if (!rows?.length) {
-        list.innerHTML = '<div class="comment-empty">Комментариев пока нет.</div>';
-        return;
-      }
-      list.innerHTML = rows.map((comment) => {
-        const date = new Date(comment.created_at).toLocaleString('ru-RU', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
-        return `<article class="comment-item"><div class="comment-meta"><span class="comment-author">${escapeHtml(comment.author)}</span><time>${escapeHtml(date)}</time></div><div class="comment-body">${escapeHtml(comment.body)}</div></article>`;
-      }).join('');
-    } catch (error) {
-      list.innerHTML = `<div class="comment-empty">Не удалось загрузить комментарии: ${escapeHtml(error.message)}</div>`;
-    }
+  function mergeGuestEstimates(rows, guestRows) {
+    const overlays = new Map((guestRows || []).map((row) => [String(row.task_id), row]));
+    return [...(rows || [])].sort((a, b) => Number(a.position || 0) - Number(b.position || 0)).map((row) => {
+      const payload = row.payload; const overlay = overlays.get(String(row.id));
+      if (!overlay || !payload) return payload;
+      return { ...payload, estimates: { ...(payload.estimates || {}), groomed: { ...(payload.estimates?.groomed || {}), back: Number(overlay.back || 0), front: Number(overlay.front || 0), qa: Number(overlay.qa || 0) } } };
+    }).filter((payload) => payload && payload.id);
   }
-
-  async function submitComment(event) {
-    event.preventDefault();
-    const taskId = document.querySelector('#editingId')?.value;
-    const authorInput = document.querySelector('#commentAuthor');
-    const bodyInput = document.querySelector('#commentBody');
-    const button = event.currentTarget.querySelector('button');
-    const author = authorInput.value.trim();
-    const body = bodyInput.value.trim();
-    if (!taskId || !author || !body || !configured) return;
-    button.disabled = true;
-    try {
-      localStorage.setItem('planroom-comment-author', author);
-      await request(`/${commentsTable}`, { method: 'POST', headers: { Prefer: 'return=minimal' }, body: JSON.stringify({ task_id: taskId, author, body }) });
-      bodyInput.value = '';
-      await loadComments(taskId);
-      setStatus('Комментарий сохранён');
-    } catch (error) {
-      showToastSafe(`Комментарий не сохранён: ${error.message}`);
-    } finally {
-      button.disabled = false;
-    }
-  }
-
-  function observeModal() {
-    const backdrop = document.querySelector('#modalBackdrop');
-    if (!backdrop) return;
-    const update = () => {
-      const panel = document.querySelector('#commentsPanel');
-      const taskId = document.querySelector('#editingId')?.value;
-      if (!panel) return;
-      panel.hidden = backdrop.hidden || !taskId;
-      if (!backdrop.hidden && taskId) void loadComments(taskId);
-    };
-    new MutationObserver(update).observe(backdrop, { attributes: true, attributeFilter: ['hidden'] });
-    document.addEventListener('click', (event) => {
-      if (event.target.closest('.gantt-row')) setTimeout(update, 0);
-    });
-  }
-
-  function showToastSafe(message) {
-    if (typeof window.showToast === 'function') window.showToast(message);
-    else console.warn(message);
-  }
-
-  async function readRemoteRows() {
-    return request(`/${tasksTable}?select=id,payload,position,updated_at&order=position.asc,id.asc`);
+  async function readRemoteSnapshot() {
+    const [rows, guestRows] = await Promise.all([request(`/${tasksTable}?select=id,payload,position,updated_at&order=position.asc,id.asc`), request(`/${guestEstimatesTable}?select=task_id,back,front,qa,updated_at&order=updated_at.desc`)]);
+    return mergeGuestEstimates(rows, guestRows);
   }
 
   async function pushLocal({ quiet = false } = {}) {
-    if (!configured || syncInFlight) return;
-    syncInFlight = true;
-    localDirty = false;
-    setStatus('Сохраняю…', 'busy');
-    try {
-      const rows = localRows();
-      await request(`/${tasksTable}?on_conflict=id`, { method: 'POST', headers: { Prefer: 'resolution=merge-duplicates,return=minimal' }, body: JSON.stringify(rows) });
-      localStorage.setItem('planroom-use-remote-v1', '1');
-      if (!quiet) setStatus('Общие данные обновлены');
-    } catch (error) {
-      localDirty = true;
-      setStatus(`Ошибка общей синхронизации: ${error.message}`, 'error');
-      showToastSafe('Изменение осталось в этом браузере: не удалось сохранить общие данные.');
-    } finally {
-      syncInFlight = false;
-    }
+    if (!configured || !isOwner || syncInFlight) return;
+    syncInFlight = true; localDirty = false; setStatus('Сохраняю…', 'busy');
+    try { await request(`/${tasksTable}?on_conflict=id`, { method: 'POST', headers: { Prefer: 'resolution=merge-duplicates,return=minimal' }, body: JSON.stringify(localRows()) }); localStorage.setItem('planroom-remote-initialized-v2', '1'); if (!quiet) setStatus('Общие данные обновлены'); }
+    catch (error) { localDirty = true; setStatus(`Ошибка сохранения: ${error.message}`, 'error'); showToastSafe('Не удалось сохранить изменения владельца.'); }
+    finally { syncInFlight = false; }
   }
-
   async function pullRemote({ seedIfEmpty = true } = {}) {
-    if (!configured) {
-      setStatus('Локальный режим', 'error');
-      return;
-    }
+    if (!configured) { setStatus('Нужна настройка общей базы', 'error'); return; }
     try {
-      const rows = await readRemoteRows();
-      const remote = remoteFeatures(rows || []);
-      const local = readLocalFeatures();
-      if (!remote.length && seedIfEmpty && local.length) {
-        await pushLocal({ quiet: true });
-        setStatus('Общие данные инициализированы');
-        return;
-      }
-      if (remote.length && !localDirty && !sameFeatures(local, remote)) {
-        localStorage.setItem('planroom-use-remote-v1', '1');
-        writeLocalFeatures(remote);
-        setStatus('Получены изменения коллег');
-        window.location.reload();
-        return;
-      }
-      setStatus('Общий режим · данные актуальны');
-    } catch (error) {
-      setStatus(`Общая база недоступна: ${error.message}`, 'error');
-    }
+      const remote = await readRemoteSnapshot(); const local = readLocalFeatures();
+      if (!remote.length && seedIfEmpty && local.length && isOwner) { await pushLocal({ quiet: true }); setStatus('Общие данные инициализированы'); return; }
+      if (remote.length && !localDirty && !sameFeatures(local, remote)) { writeLocalFeatures(remote); setStatus('Получены изменения коллег'); window.location.reload(); return; }
+      setStatus(isOwner ? 'Общий режим · вы владелец' : 'Общий режим · доступ коллеги');
+    } catch (error) { setStatus(`Общая база недоступна: ${error.message}`, 'error'); }
   }
 
-  function schedulePush() {
-    localDirty = true;
-    clearTimeout(schedulePush.timer);
-    schedulePush.timer = setTimeout(() => void pushLocal(), 500);
+  async function checkOwner() {
+    if (!session?.access_token) return false;
+    try { user = await authRequest('/user', { headers: { Authorization: `Bearer ${session.access_token}` }, token: session.access_token }); const result = await request('/rpc/planroom_is_admin', { method: 'POST', body: '{}' }); return result === true || result?.planroom_is_admin === true; } catch { return false; }
+  }
+  async function initAuth() {
+    const hash = new URLSearchParams(window.location.hash.replace(/^#/, '')); const accessToken = hash.get('access_token'); const refreshToken = hash.get('refresh_token');
+    if (accessToken) { session = { access_token: accessToken, refresh_token: refreshToken || '' }; localStorage.setItem(SESSION_KEY, JSON.stringify(session)); history.replaceState(null, document.title, `${location.pathname}${location.search}`); }
+    else { try { session = JSON.parse(localStorage.getItem(SESSION_KEY) || 'null'); } catch { session = null; } }
+    isOwner = await checkOwner();
+    const button = document.querySelector('#ownerAuthButton'); const hint = document.querySelector('#ownerAuthHint');
+    if (isOwner) { document.body.classList.remove('guest-mode'); button.textContent = `Владелец: ${user?.email || ''}`; hint.textContent = 'Выйти'; button.onclick = signOut; }
+    else { document.body.classList.add('guest-mode'); button.textContent = 'Войти владельцу'; hint.textContent = ''; }
+    applyPermissions();
+  }
+  async function sendMagicLink(event) {
+    event.preventDefault(); const email = document.querySelector('#ownerEmailInput').value.trim(); if (!email) return; const button = event.currentTarget.querySelector('button'); button.disabled = true;
+    try { await authRequest('/otp', { method: 'POST', body: JSON.stringify({ email, create_user: true, email_redirect_to: `${location.origin}${location.pathname}${location.search}` }) }); document.querySelector('#ownerAuthHint').textContent = 'Ссылка отправлена на почту'; setStatus('Проверьте почту для входа владельца', 'busy'); }
+    catch (error) { setStatus(`Не удалось отправить ссылку: ${error.message}`, 'error'); } finally { button.disabled = false; }
+  }
+  async function signOut() { try { if (session?.access_token) await authRequest('/logout', { method: 'POST', token: session.access_token }); } catch {} localStorage.removeItem(SESSION_KEY); session = null; user = null; isOwner = false; location.reload(); }
+
+  function addCommentsPanel() {
+    const form = document.querySelector('#taskForm'); const actions = form?.querySelector('.modal-actions'); if (!form || !actions || document.querySelector('#commentsPanel')) return;
+    const panel = document.createElement('section'); panel.id = 'commentsPanel'; panel.className = 'comments-panel'; panel.hidden = true;
+    panel.innerHTML = `<div class="comments-head"><strong>Комментарии</strong><small>Видны всем, у кого есть ссылка</small></div><div class="comments-list" id="commentsList"><div class="comment-empty">Загрузка комментариев…</div></div><form class="comment-form" id="commentForm"><label><span>Ваше имя</span><input id="commentAuthor" maxlength="120" required placeholder="Например, Олег" /></label><label><span>Комментарий</span><textarea id="commentBody" maxlength="4000" required placeholder="Что нужно уточнить или изменить?"></textarea></label><button type="submit">Добавить</button></form>`;
+    form.insertBefore(panel, actions); document.querySelector('#commentAuthor').value = localStorage.getItem('planroom-comment-author') || ''; document.querySelector('#commentForm').addEventListener('submit', submitComment);
+  }
+  async function loadComments(taskId) {
+    const list = document.querySelector('#commentsList'); if (!list || !taskId || !configured) return;
+    try { const rows = await request(`/${commentsTable}?task_id=eq.${encodeURIComponent(taskId)}&select=id,author,body,created_at&order=created_at.desc`); list.innerHTML = rows?.length ? rows.map((comment) => `<article class="comment-item"><div class="comment-meta"><span class="comment-author">${escapeHtml(comment.author)}</span><time>${escapeHtml(new Date(comment.created_at).toLocaleString('ru-RU', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }))}</time></div><div class="comment-body">${escapeHtml(comment.body)}</div></article>`).join('') : '<div class="comment-empty">Комментариев пока нет.</div>'; }
+    catch (error) { list.innerHTML = `<div class="comment-empty">Не удалось загрузить комментарии: ${escapeHtml(error.message)}</div>`; }
+  }
+  async function submitComment(event) {
+    event.preventDefault(); const taskId = document.querySelector('#editingId')?.value; const authorInput = document.querySelector('#commentAuthor'); const bodyInput = document.querySelector('#commentBody'); const button = event.currentTarget.querySelector('button'); const author = authorInput.value.trim(); const body = bodyInput.value.trim(); if (!taskId || !author || !body || !configured) return; button.disabled = true;
+    try { localStorage.setItem('planroom-comment-author', author); await request(`/${commentsTable}`, { method: 'POST', headers: { Prefer: 'return=minimal' }, body: JSON.stringify({ task_id: taskId, author, body }) }); bodyInput.value = ''; await loadComments(taskId); setStatus('Комментарий сохранён'); }
+    catch (error) { showToastSafe(`Комментарий не сохранён: ${error.message}`); } finally { button.disabled = false; }
   }
 
-  function setupSyncListeners() {
-    document.addEventListener('change', (event) => {
-      if (event.target.matches('[data-plan], [data-phase], [data-status]')) schedulePush();
-    }, true);
-    document.addEventListener('drop', (event) => {
-      if (event.target.closest?.('.gantt-row')) setTimeout(schedulePush, 200);
-    }, true);
-    document.querySelector('#taskForm')?.addEventListener('submit', () => setTimeout(schedulePush, 900), true);
+  function applyPermissions() {
+    const form = document.querySelector('#taskForm'); if (!form) return;
+    document.querySelectorAll('[data-plan],[data-phase],[data-status]').forEach((element) => { element.disabled = !isOwner; element.dataset.guestDisabled = String(!isOwner); });
+    document.querySelectorAll('.gantt-row').forEach((row) => { row.draggable = isOwner; });
+    const modalOpen = !document.querySelector('#modalBackdrop')?.hidden; if (!modalOpen || isOwner) return;
+    form.classList.add('guest-mode');
+    form.querySelectorAll('input,select,textarea,[contenteditable=true]').forEach((element) => { const allowed = ['groomedBack', 'groomedFront', 'groomedQa', 'commentAuthor', 'commentBody'].includes(element.id); if (element.id === 'editingId') return; if (element.matches('[contenteditable=true]')) element.contentEditable = 'false'; else element.disabled = !allowed; });
+    const save = form.querySelector('button[type=submit]'); if (save) save.textContent = 'Сохранить оценку'; const title = document.querySelector('#modalTitle'); if (title) title.textContent = 'Оценка разработчика и комментарии';
+  }
+  async function saveGuestEstimate(event) {
+    event.preventDefault(); event.stopImmediatePropagation(); const taskId = document.querySelector('#editingId')?.value; const features = readLocalFeatures(); const feature = features.find((item) => String(item.id) === String(taskId)); if (!taskId || !feature) return;
+    const values = { task_id: taskId, back: Number(document.querySelector('#groomedBack').value || 0), front: Number(document.querySelector('#groomedFront').value || 0), qa: Number(document.querySelector('#groomedQa').value || 0) };
+    try { await request(`/${guestEstimatesTable}?on_conflict=task_id`, { method: 'POST', headers: { Prefer: 'resolution=merge-duplicates,return=minimal' }, body: JSON.stringify(values) }); feature.estimates = { ...(feature.estimates || {}), groomed: { ...(feature.estimates?.groomed || {}), back: values.back, front: values.front, qa: values.qa } }; writeLocalFeatures(features); document.querySelector('#modalBackdrop').hidden = true; document.querySelector('#taskForm').classList.remove('guest-mode'); setStatus('Оценка разработчика сохранена'); if (typeof window.render === 'function') window.render(); }
+    catch (error) { setStatus(`Оценка не сохранена: ${error.message}`, 'error'); }
+  }
+  function observeModal() {
+    const backdrop = document.querySelector('#modalBackdrop'); if (!backdrop) return;
+    const update = () => { const panel = document.querySelector('#commentsPanel'); const taskId = document.querySelector('#editingId')?.value; if (panel) panel.hidden = backdrop.hidden || !taskId; if (!backdrop.hidden && taskId) void loadComments(taskId); applyPermissions(); };
+    new MutationObserver(update).observe(backdrop, { attributes: true, attributeFilter: ['hidden'] }); document.addEventListener('click', (event) => { if (event.target.closest('.gantt-row')) setTimeout(update, 0); }, true); document.querySelector('#taskForm')?.addEventListener('submit', (event) => { if (!isOwner && event.target === document.querySelector('#taskForm')) void saveGuestEstimate(event); }, true);
   }
 
-  async function poll() {
-    if (document.visibilityState === 'hidden' || localDirty || syncInFlight) return;
-    try {
-      const rows = await readRemoteRows();
-      const remote = remoteFeatures(rows || []);
-      const local = readLocalFeatures();
-      if (remote.length && !sameFeatures(local, remote)) {
-        writeLocalFeatures(remote);
-        setStatus('Получены изменения коллег');
-        window.location.reload();
-      }
-    } catch (error) {
-      setStatus(`Ошибка обновления: ${error.message}`, 'error');
-    }
+  function installStaticApiStubs() {
+    const nativeFetch = window.fetch.bind(window); window.fetch = async (input, options = {}) => { const url = typeof input === 'string' ? input : input?.url || ''; if (!url.startsWith('/api/')) return nativeFetch(input, options); let body = {}; try { body = options.body ? JSON.parse(options.body) : {}; } catch {} if (url === '/api/sync' && options.method === 'POST') return new Response(JSON.stringify({ ok: true, sync: { feature: body, status: 'synced' } }), { status: 200, headers: { 'Content-Type': 'application/json' } }); if (url === '/api/refresh-confluence' || url === '/api/sync-order') return new Response(JSON.stringify({ ok: true, updates: [], items: [], applied: false }), { status: 200, headers: { 'Content-Type': 'application/json' } }); return new Response(JSON.stringify({ ok: true, sync: null }), { status: 200, headers: { 'Content-Type': 'application/json' } }); };
   }
-
-  function init() {
-    installStaticApiStubs();
-    addSharedStyles();
-    addStatus();
-    addCommentsPanel();
-    observeModal();
-    setupSyncListeners();
-    if (!configured) {
-      setStatus('Нужна настройка общей базы', 'error');
-      return;
-    }
-    void pullRemote();
-    pollTimer = window.setInterval(() => void poll(), pollMs);
-    window.addEventListener('beforeunload', () => window.clearInterval(pollTimer), { once: true });
+  function setupOwnerSyncListeners() {
+    document.addEventListener('change', (event) => { if (isOwner && event.target.matches('[data-plan], [data-phase], [data-status]')) { localDirty = true; clearTimeout(setupOwnerSyncListeners.timer); setupOwnerSyncListeners.timer = setTimeout(() => void pushLocal(), 500); } }, true);
+    document.addEventListener('drop', (event) => { if (isOwner && event.target.closest?.('.gantt-row')) setTimeout(() => void pushLocal(), 300); }, true);
+    document.querySelector('#taskForm')?.addEventListener('submit', () => { if (isOwner) setTimeout(() => void pushLocal(), 900); }, true);
   }
+  async function poll() { if (document.visibilityState === 'hidden' || localDirty || syncInFlight) return; try { const remote = await readRemoteSnapshot(); const local = readLocalFeatures(); if (remote.length && !sameFeatures(local, remote)) { writeLocalFeatures(remote); setStatus('Получены изменения коллег'); window.location.reload(); } } catch (error) { setStatus(`Ошибка обновления: ${error.message}`, 'error'); } }
 
-  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init, { once: true });
-  else init();
+  async function init() {
+    installStaticApiStubs(); addSharedStyles(); addStatusAndAuth(); addGuestNote(); addCommentsPanel(); observeModal(); setupOwnerSyncListeners();
+    if (!configured) { setStatus('Нужна настройка общей базы', 'error'); return; }
+    await initAuth(); await pullRemote({ seedIfEmpty: true });
+    const grid = document.querySelector('#ganttGrid'); if (grid) new MutationObserver(() => applyPermissions()).observe(grid, { childList: true });
+    pollTimer = window.setInterval(() => void poll(), pollMs); window.addEventListener('beforeunload', () => window.clearInterval(pollTimer), { once: true });
+  }
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init, { once: true }); else void init();
 })();
