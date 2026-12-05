@@ -28,7 +28,19 @@
 
           <div class="form-divider"><span>Описание</span></div><div class="editor-shell"><div class="editor-toolbar" role="toolbar" aria-label="Форматирование описания"><select id="headingTool" aria-label="Заголовок"><option value="p">Текст</option><option value="h1">H1</option><option value="h2">H2</option><option value="h3">H3</option><option value="h4">H4</option><option value="h5">H5</option></select><button type="button" data-command="bold"><b>B</b></button><button type="button" data-command="italic"><i>I</i></button><button type="button" id="insertLinkButton">Ссылка</button><button type="button" id="insertTableButton">Таблица</button><button type="button" id="insertImageButton">Картинка</button></div><div id="descriptionEditor" class="rich-editor" contenteditable="true" data-placeholder="Описание подтянется из Confluence или его можно написать здесь..."></div></div><div class="modal-note"><span>ⓘ</span> После сохранения задача автоматически отправляется в локальный bridge: он создаёт страницу в 1h2027 и Epic Jira, а стандартные задачи Research, Design и Analytics создаёт Jira automation. При отсутствии доступов задача не теряется - в тегах появится ошибка синхронизации.</div><div class="modal-actions"><button class="secondary-button" type="button" id="cancelModal">Отмена</button><button class="primary-button" type="submit">Сохранить задачу</button></div>
         </form></section></div>
-    <div class="toast" id="toast" role="status" aria-live="polite"></div><script>
+    <div class="toast" id="toast" role="status" aria-live="polite"></div>
+    <script>
+      // После первой инициализации общая база становится источником истины.
+      // Этот ранний перехват не даёт встроенному снимку перезаписать удалённые данные при reload.
+      if (localStorage.getItem('planroom-use-remote-v1') === '1') {
+        const planroomOriginalSetItem = Storage.prototype.setItem;
+        Storage.prototype.setItem = function planroomSharedSetItem(key, value) {
+          if (key === 'planroom-features-v3' || key === 'planroom-empty-reset-v1') return undefined;
+          return planroomOriginalSetItem.call(this, key, value);
+        };
+      }
+    </script>
+    <script>
   // Автономный режим: снимок данных встроен в этот файл, внешние API недоступны.
   try {
     localStorage.setItem('planroom-empty-reset-v1', 'applied');
@@ -734,6 +746,8 @@ hydrateExternalSync = async function hydrateConfluenceAndJira() {
 // Проверяем Confluence при открытии и затем не чаще одного раза в неделю, пока планировщик открыт.
 setTimeout(() => void hydrateExternalSync(), 0);
 setInterval(() => void hydrateExternalSync(), 7 * 24 * 60 * 60 * 1000);
-</script>
+  </script>
+  <script src="shared-config.js"></script>
+  <script src="shared-collaboration.js"></script>
   </body>
 </html>
