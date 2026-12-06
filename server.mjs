@@ -51,7 +51,7 @@ const DESCRIPTION_SECTIONS = [
   { key: 'task', heading: '1. Описание задачи', aliases: ['описание задачи', 'контекст', 'контекст и задача', 'задача'] },
   { key: 'hypothesis', heading: '2. Гипотеза', aliases: ['гипотеза'] },
   { key: 'solution', heading: '3. Решение', aliases: ['решение', 'вариант решения', 'контекст решения', 'решение задачи'] },
-  { key: 'designer', heading: '4. Описание для дизайнера', aliases: ['описание для дизайнера', 'задача на дизайнера', 'описание задачи для дизайнера', 'для дизайнера'] },
+  { key: 'designer', heading: '4. Описание для дизайнера', aliases: ['описание для дизайнера', 'задача на дизайнера', 'описание задачи для дизайнера', 'описание дизайна', 'задача дизайнера', 'для дизайнера'] },
 ];
 
 function decodeHtml(value) {
@@ -107,43 +107,103 @@ function sanitizeStorageHtml(value) {
     .replace(/<(?!\/?(?:p|br|strong|b|em|i|u|s|ul|ol|li|a|img|table|thead|tbody|tr|th|td|blockquote|code|pre)\b)[^>]*>/gi, '');
 }
 
+function htmlBlocks(value) {
+  return String(value || '')
+    .replace(/<br\b[^>]*\/?>/giu, '\n')
+    .replace(/<\/?(?:p|div|li|tr|td|th|h[1-6])\b[^>]*>/giu, '\n')
+    .split(/\n+/)
+    .map((block) => block.trim())
+    .filter(Boolean);
+}
+
+function sectionHeadingFromBlock(value) {
+  const text = plainText(value).replace(/^\d+\s*[.)\-:]\s*/, '').trim();
+  const numberedText = plainText(value).trim();
+  const explicitHeading = /^\s*\d+\s*[.)\-:]/u.test(numberedText) || /<(?:strong|b|h[1-6])\b/iu.test(String(value));
+  const normalized = text.toLowerCase().replace(/[.:\-–—]+\s*$/, '').trim();
+  const exact = DESCRIPTION_SECTIONS.find((section) => section.aliases.includes(normalized));
+  if (exact) return { section: exact, remainder: '', explicit: explicitHeading };
+
+  for (const section of DESCRIPTION_SECTIONS) {
+    for (const alias of [...section.aliases].sort((a, b) => b.length - a.length)) {
+      const match = numberedText.match(new RegExp(`^\\s*(?:\\d+\\s*[.)\\-:]\\s*)?${alias.replace(/[.*+?^${}()|[\\]\\\\]/g, '\\\\$&')}(?:\\s*[:\\-–—]\\s*|\\s{2,})(.*)$`, 'iu'));
+      if (match) {
+        const remainderText = String(match[1] || '').trim();
+        if (!remainderText) return { section, remainder: '', explicit: true };
+        const index = String(value).toLowerCase().indexOf(remainderText.toLowerCase());
+        return { section, remainder: index >= 0 ? String(value).slice(index) : remainderText, explicit: true };
+      }
+    }
+  }
+  return null;
+}
+
 function extractDescriptionSections(value) {
-  const html = String(value || '');
   const sections = Object.fromEntries(DESCRIPTION_SECTIONS.map(({ key }) => [key, '']));
-  const headings = [...html.matchAll(/<(h[1-6]|p|div)\b[^>]*>[\s\S]*?<\/\1>/gi)]
-    .filter((match) => Boolean(sectionForHeading(match[0].replace(/^<[^>]+>/i, '').replace(/<\/[^>]+>$/i, ''))))
-    .map((match) => ({ ...match, headingHtml: match[0].replace(/^<[^>]+>/i, '').replace(/<\/[^>]+>$/i, '') }));
   let active = '';
-  let cursor = 0;
-  headings.forEach((match) => {
-    if (active) sections[active] += html.slice(cursor, match.index);
-    const section = sectionForHeading(match.headingHtml);
-    if (section) active = section.key;
-    else active = '';
-    cursor = match.index + match[0].length;
+  const blocks = htmlBlocks(value);
+  const append = (key, fragment) => {
+    const html = String(fragment || '').trim();
+    if (html && !isTechnicalHeaderField(html)) sections[key] += `<p>${html}</p>`;
+  };
+
+  blocks.forEach((block) => {
+    const heading = sectionHeadingFromBlock(block);
+    if (heading && (heading.explicit || !active)) {
+      active = heading.section.key;
+      append(active, heading.remainder);
+      return;
+    }
+    if (active && !isTechnicalHeaderField(block)) append(active, block);
   });
-  if (active) sections[active] += html.slice(cursor);
+
   const cleanedSections = Object.fromEntries(DESCRIPTION_SECTIONS.map(({ key }) => [key, stripConfluenceBoilerplate(sections[key])]))
-  const cleanedHtml = stripConfluenceBoilerplate(html);
+  const cleanedHtml = stripConfluenceBoilerplate(blocks.map((block) => `<p>${block}</p>`).join(''));
   const hasSections = DESCRIPTION_SECTIONS.some(({ key }) => hasMeaningfulHtml(cleanedSections[key]));
   if (!hasSections && hasMeaningfulHtml(cleanedHtml)) cleanedSections.task = cleanedHtml;
   return { sections: cleanedSections, hasContent: DESCRIPTION_SECTIONS.some(({ key }) => hasMeaningfulHtml(cleanedSections[key])) };
 }
 
+function htmlUrls(value) {
+  const source = decodeHtml(String(value || ''));
+  const urls = [
+    ...[...source.matchAll(/(?:href|src|data-href|data-url|data-link|ri:value)\s*=\s*["']([^"']+)["']/giu)].map((item) => item[1]),
+    ...(source.match(/https?:\/\/[^\s<>"']+/giu) || []),
+  ];
+  return [...new Set(urls.map((url) => String(url).replace(/[),.;]+$/, '').trim()).filter((url) => /^https?:\/\//i.test(url)))];
+}
+
+function technicalHeaderLabel(value) {
+  const text = plainText(value).replace(/\s+/g, ' ').trim();
+  const match = text.match(/^(Релиз|Эпик|Макеты|AB\s*[-–—]?\s*тесты|A\s*\/\s*B\s*[-–—]?\s*тесты|Результаты)\s*:?(?:\s|$)/iu);
+  return match ? match[1].toLowerCase().replace(/\s+/g, ' ') : '';
+}
+
 function extractConfluenceHeader(value) {
-  const html = String(value || '');
-  const labels = [...html.matchAll(/\b(Релиз|Эпик|Макеты|AB\s*[-–—]?\s*тесты|A\s*\/\s*B\s*[-–—]?\s*тесты|Результаты)\s*:/giu)];
   const fields = {};
-  labels.forEach((match, index) => {
-    const label = plainText(match[1]).toLowerCase().replace(/\s+/g, ' ');
-    const next = labels[index + 1]?.index ?? html.length;
-    const segment = html.slice(match.index + match[0].length, next);
-    const links = [...segment.matchAll(/(?:href|src)=["']([^"']+)["']/giu)].map((item) => decodeHtml(item[1]));
-    fields[label] = { text: plainText(segment), links };
+  const blocks = htmlBlocks(value);
+  let active = '';
+  blocks.forEach((block) => {
+    if (sectionHeadingFromBlock(block)) {
+      active = '';
+      return;
+    }
+    const label = technicalHeaderLabel(block);
+    if (label) {
+      active = label;
+      fields[active] = { text: '', links: [] };
+      const text = plainText(block).replace(/^(?:Релиз|Эпик|Макеты|AB\s*[-–—]?\s*тесты|A\s*\/\s*B\s*[-–—]?\s*тесты|Результаты)\s*:?/iu, '').trim();
+      fields[active].text = text;
+      fields[active].links.push(...htmlUrls(block));
+      return;
+    }
+    if (active && fields[active]) {
+      fields[active].text = `${fields[active].text} ${plainText(block)}`.trim();
+      fields[active].links.push(...htmlUrls(block));
+    }
   });
   const layouts = fields['макеты'] || { text: '', links: [] };
-  const figmaUrl = [...layouts.links, ...String(layouts.text).match(/https?:\/\/[^\s<>"']+/giu) || []]
-    .find((url) => /figma\.com/i.test(url)) || '';
+  const figmaUrl = [...new Set(layouts.links)].find((url) => /(?:^|[/:.])figma\.com(?:[/:?]|$)/i.test(url)) || '';
   return { fields, figmaUrl };
 }
 
