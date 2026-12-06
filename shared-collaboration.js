@@ -4,6 +4,7 @@
   const config = window.PLANROOM_SHARED_CONFIG || {};
   const STORAGE_KEY = 'planroom-features-v3';
   const SESSION_KEY = 'planroom-owner-session-v1';
+  const AUTH_COOLDOWN_KEY = 'planroom-owner-auth-cooldown-until-v1';
   const configured = Boolean(config.supabaseUrl && config.anonKey && !String(config.supabaseUrl).includes('YOUR_PROJECT_REF'));
   const apiBase = configured ? `${String(config.supabaseUrl).replace(/\/$/, '')}/rest/v1` : '';
   const authBase = configured ? `${String(config.supabaseUrl).replace(/\/$/, '')}/auth/v1` : '';
@@ -18,6 +19,7 @@
   let localDirty = false;
   let pollTimer = null;
   let lastRemoteSignature = '';
+  let authCooldownTimer = null;
 
   function jsonHeaders(prefer = '', token = '') {
     return { apikey: config.anonKey, Authorization: `Bearer ${token || session?.access_token || config.anonKey}`, 'Content-Type': 'application/json', ...(prefer ? { Prefer: prefer } : {}) };
@@ -39,6 +41,29 @@
   function escapeHtml(value) { return String(value ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#039;'); }
   function setStatus(text, tone = '') { const element = document.querySelector('#sharedStatus'); if (!element) return; element.textContent = text; element.dataset.tone = tone; element.title = tone === 'error' ? text : ''; }
   function showToastSafe(message) { if (typeof window.showToast === 'function') window.showToast(message); else console.warn(message); }
+  function authCooldownRemaining() { const until = Number(localStorage.getItem(AUTH_COOLDOWN_KEY) || 0); return Math.max(0, Math.ceil((until - Date.now()) / 1000)); }
+  function setAuthCooldown(seconds) {
+    const duration = Math.max(1, Number(seconds) || 60);
+    localStorage.setItem(AUTH_COOLDOWN_KEY, String(Date.now() + duration * 1000));
+    clearInterval(authCooldownTimer);
+    const update = () => {
+      const remaining = authCooldownRemaining();
+      const button = document.querySelector('#ownerAuthForm button[type="submit"]');
+      const hint = document.querySelector('#ownerAuthHint');
+      if (!remaining) {
+        localStorage.removeItem(AUTH_COOLDOWN_KEY);
+        if (button) { button.disabled = false; button.textContent = 'Получить ссылку'; }
+        if (hint?.dataset.cooldown === 'true') { hint.textContent = ''; delete hint.dataset.cooldown; }
+        clearInterval(authCooldownTimer);
+        return;
+      }
+      if (button) { button.disabled = true; button.textContent = `Повторить через ${remaining} с`; }
+      if (hint) { hint.dataset.cooldown = 'true'; hint.textContent = `Письмо уже отправлено. Повторить можно через ${remaining} сек.`; }
+    };
+    update();
+    authCooldownTimer = window.setInterval(update, 1000);
+  }
+  function restoreAuthCooldown() { const remaining = authCooldownRemaining(); if (remaining) setAuthCooldown(remaining); }
 
   function addSharedStyles() {
     if (document.querySelector('#sharedCollaborationStyles')) return;
@@ -59,6 +84,7 @@
     title.append(auth);
     auth.querySelector('#ownerAuthButton').addEventListener('click', () => auth.classList.toggle('open'));
     auth.querySelector('#ownerAuthForm').addEventListener('submit', sendMagicLink);
+    restoreAuthCooldown();
   }
   function addGuestNote() { const toolbar = document.querySelector('.toolbar'); if (toolbar && !document.querySelector('.guest-only-note')) { const note = document.createElement('div'); note.className = 'guest-only-note'; note.textContent = 'Вы вошли как коллега: можно менять только оценку разработчика и добавлять комментарии. Остальные данные доступны для просмотра.'; toolbar.parentNode.insertBefore(note, toolbar.nextSibling); } }
   function readLocalFeatures() { try { return JSON.parse(localStorage.getItem(STORAGE_KEY) || '[]'); } catch { return []; } }
@@ -126,10 +152,15 @@
     applyPermissions();
   }
   async function sendMagicLink(event) {
-    event.preventDefault(); const email = document.querySelector('#ownerEmailInput').value.trim(); if (!email) return; const button = event.currentTarget.querySelector('button'); button.disabled = true;
+    event.preventDefault(); const remaining = authCooldownRemaining(); if (remaining) { setAuthCooldown(remaining); setStatus(`Повторите отправку через ${remaining} сек.`, 'busy'); return; }
+    const email = document.querySelector('#ownerEmailInput').value.trim(); if (!email) return; const button = event.currentTarget.querySelector('button'); button.disabled = true;
     const redirectUrl = config.authRedirectUrl || `${location.origin}${location.pathname}${location.search}`;
-    try { await authRequest('/otp', { method: 'POST', body: JSON.stringify({ email, create_user: true, email_redirect_to: redirectUrl }) }); document.querySelector('#ownerAuthHint').textContent = 'Ссылка отправлена на почту'; setStatus('Проверьте почту для входа владельца', 'busy'); }
-    catch (error) { setStatus(`Не удалось отправить ссылку: ${error.message}`, 'error'); } finally { button.disabled = false; }
+    try { await authRequest('/otp', { method: 'POST', body: JSON.stringify({ email, create_user: true, email_redirect_to: redirectUrl }) }); setAuthCooldown(60); setStatus('Проверьте почту для входа владельца', 'busy'); }
+    catch (error) {
+      const retryAfter = Number(String(error.message || '').match(/after\s+(\d+)\s+seconds?/i)?.[1] || 0);
+      if (retryAfter) { setAuthCooldown(retryAfter); setStatus(`Письмо уже отправлено. Повторите через ${retryAfter} сек.`, 'busy'); }
+      else { setStatus(`Не удалось отправить ссылку: ${error.message}`, 'error'); button.disabled = false; }
+    }
   }
   async function signOut() { try { if (session?.access_token) await authRequest('/logout', { method: 'POST', token: session.access_token }); } catch {} localStorage.removeItem(SESSION_KEY); session = null; user = null; isOwner = false; location.reload(); }
 
