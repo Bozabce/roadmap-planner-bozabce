@@ -127,7 +127,8 @@
   }
   async function sendMagicLink(event) {
     event.preventDefault(); const email = document.querySelector('#ownerEmailInput').value.trim(); if (!email) return; const button = event.currentTarget.querySelector('button'); button.disabled = true;
-    try { await authRequest('/otp', { method: 'POST', body: JSON.stringify({ email, create_user: true, email_redirect_to: `${location.origin}${location.pathname}${location.search}` }) }); document.querySelector('#ownerAuthHint').textContent = 'Ссылка отправлена на почту'; setStatus('Проверьте почту для входа владельца', 'busy'); }
+    const redirectUrl = config.authRedirectUrl || `${location.origin}${location.pathname}${location.search}`;
+    try { await authRequest('/otp', { method: 'POST', body: JSON.stringify({ email, create_user: true, email_redirect_to: redirectUrl }) }); document.querySelector('#ownerAuthHint').textContent = 'Ссылка отправлена на почту'; setStatus('Проверьте почту для входа владельца', 'busy'); }
     catch (error) { setStatus(`Не удалось отправить ссылку: ${error.message}`, 'error'); } finally { button.disabled = false; }
   }
   async function signOut() { try { if (session?.access_token) await authRequest('/logout', { method: 'POST', token: session.access_token }); } catch {} localStorage.removeItem(SESSION_KEY); session = null; user = null; isOwner = false; location.reload(); }
