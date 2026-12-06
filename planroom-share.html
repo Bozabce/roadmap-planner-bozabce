@@ -26,7 +26,7 @@
 
           <div class="form-divider"><span>Оценки команды, спринты</span></div><div class="estimate-columns"><div class="estimate-box"><div class="estimate-box-title">Оценка продукта</div><label><span>Back</span><select id="primaryBack"></select></label><label><span>Front</span><select id="primaryFront"></select></label><label><span>QA</span><select id="primaryQa"></select></label></div><div class="estimate-box groomed"><div class="estimate-box-title">Оценка команды разработки</div><label><span>Back</span><select id="groomedBack"></select></label><label><span>Front</span><select id="groomedFront"></select></label><label><span>QA</span><select id="groomedQa"></select></label></div><div class="estimate-box jira-box"><div class="estimate-box-title">Story points Jira</div><label><span>Back</span><input id="jiraBack" type="number" min="0" step="1" /></label><label><span>Front</span><input id="jiraFront" type="number" min="0" step="1" /></label><label><span>QA</span><input id="jiraQa" type="number" min="0" step="1" /></label></div></div><label class="form-field inline-check"><input id="allowOverplanInput" type="checkbox" /><span>Разрешить перераспределение сверх оценки и смену спринта</span></label>
 
-          <div class="form-divider"><span>Описание</span></div><div class="editor-shell"><div class="editor-toolbar" role="toolbar" aria-label="Форматирование описания"><select id="headingTool" aria-label="Заголовок"><option value="p">Текст</option><option value="h1">H1</option><option value="h2">H2</option><option value="h3">H3</option><option value="h4">H4</option><option value="h5">H5</option></select><button type="button" data-command="bold"><b>B</b></button><button type="button" data-command="italic"><i>I</i></button><button type="button" id="insertLinkButton">Ссылка</button><button type="button" id="insertTableButton">Таблица</button><button type="button" id="insertImageButton">Картинка</button></div><div id="descriptionEditor" class="rich-editor" contenteditable="true" data-placeholder="Описание подтянется из Confluence или его можно написать здесь..."></div></div><div class="modal-note"><span>ⓘ</span> После сохранения задача автоматически отправляется в локальный bridge: он создаёт страницу в 1h2027 и Epic Jira, а стандартные задачи Research, Design и Analytics создаёт Jira automation. При отсутствии доступов задача не теряется - в тегах появится ошибка синхронизации.</div><div class="modal-actions"><button class="danger-button" type="button" id="deleteTaskButton" hidden>Удалить задачу</button><button class="secondary-button" type="button" id="cancelModal">Отмена</button><button class="primary-button" type="submit">Сохранить задачу</button></div>
+          <div class="form-divider"><span>Описание</span></div><div id="figmaPreview" class="figma-preview" hidden><span>Макеты:</span><a id="figmaPreviewLink" target="_blank" rel="noopener">Фигма</a></div><div class="editor-shell"><div class="editor-toolbar" role="toolbar" aria-label="Форматирование описания"><select id="headingTool" aria-label="Заголовок"><option value="p">Текст</option><option value="h1">H1</option><option value="h2">H2</option><option value="h3">H3</option><option value="h4">H4</option><option value="h5">H5</option></select><button type="button" data-command="bold"><b>B</b></button><button type="button" data-command="italic"><i>I</i></button><button type="button" id="insertLinkButton">Ссылка</button><button type="button" id="insertTableButton">Таблица</button><button type="button" id="insertImageButton">Картинка</button></div><div id="descriptionEditor" class="rich-editor" contenteditable="true" data-placeholder="Описание подтянется из Confluence или его можно написать здесь..."></div></div><div class="modal-note"><span>ⓘ</span> После сохранения задача автоматически отправляется в локальный bridge: он создаёт страницу в 1h2027 и Epic Jira, а стандартные задачи Research, Design и Analytics создаёт Jira automation. При отсутствии доступов задача не теряется - в тегах появится ошибка синхронизации.</div><div class="modal-actions"><button class="danger-button" type="button" id="deleteTaskButton" hidden>Удалить задачу</button><button class="secondary-button" type="button" id="cancelModal">Отмена</button><button class="primary-button" type="submit">Сохранить задачу</button></div>
         </form></section></div>
     <div class="toast" id="toast" role="status" aria-live="polite"></div>
     <script>
@@ -408,7 +408,8 @@ function planOptions(feature, sprintId, role) { const current = Number(feature.p
 function factRecord(feature, sprintId, role) { const snapshotEntry = Object.entries(JIRA_FACT_SNAPSHOT).find(([title]) => title.trim() === String(feature.title || '').trim()); const snapshot = snapshotEntry?.[1]; const sourceIds = snapshot ? (SNAPSHOT_SPRINT_BUCKETS[sprintId] || [sprintId]) : [sprintId]; const snapshotValues = snapshot ? sourceIds.map((sourceId) => snapshot.fact?.[sourceId]?.[role]).filter((value) => value !== undefined && value !== null) : []; const sourceValue = snapshotValues.length ? { storyPoints: snapshotValues.reduce((sum, value) => sum + Number(typeof value === 'object' ? value.storyPoints || 0 : value), 0) } : feature.fact?.[sprintId]?.[role]; if (sourceValue === null || sourceValue === undefined) return null; const sprint = SPRINTS.find((item) => item.id === sprintId); const storyPoints = Number(typeof sourceValue === 'object' ? sourceValue.storyPoints || 0 : sourceValue); return { storyPoints, percent: sprintCapacityPoints(sprint, role) ? Math.round((storyPoints / sprintCapacityPoints(sprint, role)) * 100) : 0 }; }
 function effectiveValue(feature, sprintId, role) { const fact = factRecord(feature, sprintId, role); if (state.showFact && fact) { const sprint = SPRINTS.find((item) => item.id === sprintId); return sprintCapacityPoints(sprint, role) ? fact.storyPoints / sprintCapacityPoints(sprint, role) : 0; } return Number(feature.plan?.[sprintId]?.[role] || 0); }
 function syncStatusLabel(feature) { if (feature.syncStatus === 'synced') return '<span class="tag sync synced">Синхронизировано</span>'; if (feature.syncStatus === 'syncing') return '<span class="tag sync syncing">Синхронизация…</span>'; if (feature.syncStatus === 'error') return `<button class="tag sync error" data-sync="${feature.id}" title="${String(feature.syncError || '').replace(/"/g, '&quot;')}">Повторить синхронизацию</button>`; return feature.source === 'local' ? '<span class="tag sync pending">Ожидает синхронизации</span>' : ''; }
-function renderTags(feature) { const epicTag = feature.jiraKey ? `<a class="tag epic-tag" href="https://jira.vk.team/browse/${feature.jiraKey}" target="_blank" rel="noopener">Эпик ${feature.jiraKey}</a>` : ''; return `<span class="tag release ${feature.releaseStrict ? 'strict' : ''}">${feature.releaseStrict ? '● ' : ''}${formatDate(feature.release)}</span><span class="tag track">${trackLabel(feature.track)}</span><span class="tag priority ${feature.priority}">${priorityLabel(feature.priority)}</span><span class="tag exposure">${feature.exposure === 'ab' ? 'АБ' : 'на всех'}</span><span class="tag type">${feature.type.replace(' - Product', '')}</span>${epicTag}${syncStatusLabel(feature)}`; }
+function safeExternalUrl(value) { try { const url = new URL(String(value || '')); return /^https?:$/.test(url.protocol) ? url.href : ''; } catch { return ''; } }
+function renderTags(feature) { const epicTag = feature.jiraKey ? `<a class="tag epic-tag" href="https://jira.vk.team/browse/${feature.jiraKey}" target="_blank" rel="noopener">Эпик ${feature.jiraKey}</a>` : ''; const figmaUrl = safeExternalUrl(feature.figmaUrl); const figmaTag = figmaUrl ? `<a class="tag figma-tag" href="${figmaUrl}" target="_blank" rel="noopener">Фигма</a>` : ''; return `<span class="tag release ${feature.releaseStrict ? 'strict' : ''}">${feature.releaseStrict ? '● ' : ''}${formatDate(feature.release)}</span><span class="tag track">${trackLabel(feature.track)}</span>${figmaTag}<span class="tag priority ${feature.priority}">${priorityLabel(feature.priority)}</span><span class="tag exposure">${feature.exposure === 'ab' ? 'АБ' : 'на всех'}</span><span class="tag type">${feature.type.replace(' - Product', '')}</span>${epicTag}${syncStatusLabel(feature)}`; }
 function renderPlanSelect(feature, sprintId, role) { const value = Number(feature.plan?.[sprintId]?.[role] || 0); const options = planOptions(feature, sprintId, role).map(({ value: option, disabled }) => `<option value="${option}" ${option === value ? 'selected' : ''} ${disabled ? 'disabled' : ''}>${option ? formatNumber(option) : '—'}</option>`).join(''); return `<select class="plan-select ${value > 0 ? 'is-filled' : ''}" data-plan="${feature.id}|${sprintId}|${role}" aria-label="${ROLE_LABELS[role]}: ${formatNumber(value)}">${options}</select>`; }
 function normalizeFeature(feature) { const meta = CONFLUENCE_META[feature.title]; const demoSeed = DEMO_FEATURES.find((item) => item.id === feature.id); const snapshot = snapshotFor(feature.title); const isGenericConfluence = (url) => String(url || '').includes('pageId=1274743602'); const normalized = meta && feature.source === 'google-sheet' ? { ...feature, confluence: confluenceUrl(meta.pageId), abTestName: meta.abTestName || '', abLink: meta.abTestName ? confluenceUrl(meta.pageId) : '', descriptionHtml: meta.description || feature.descriptionHtml || '' } : { ...feature, confluence: isGenericConfluence(feature.confluence) ? '' : feature.confluence, abLink: isGenericConfluence(feature.abLink) ? '' : feature.abLink }; const syncOverride = MANUAL_SYNC_OVERRIDES[String(feature.title || '').trim().toLowerCase()] || {}; const hydrated = { ...normalized, ...syncOverride }; const withDescription = demoSeed && !String(hydrated.descriptionHtml || '').includes('Вариант решения') ? { ...hydrated, descriptionHtml: demoSeed.descriptionHtml } : hydrated; const withSnapshot = snapshot ? { ...withDescription, jiraKey: snapshot.epicKey || withDescription.jiraKey, jiraPoints: snapshot.jiraPoints || withDescription.jiraPoints, fact: normalizeSnapshotFact(snapshot) || withDescription.fact } : withDescription; const migrated = migrateFeatureSprintData(withSnapshot); const hasLegacyFact = !snapshot && Object.values(migrated.fact || {}).some((sprintFact) => Object.values(sprintFact || {}).some((value) => typeof value === 'number')); return hasLegacyFact ? { ...migrated, fact: buildFact(migrated.plan || emptyPlan(), migrated.status === 'done', migrated.jiraPoints || {}) } : migrated; }
 function renderHeader() { const headers = '<div class="gantt-header"><div class="header-cell">Задача</div><div class="header-cell">Статус</div><div class="header-cell">Первичная оценка</div><div class="header-cell">Jira SP</div>' + SPRINTS.map((sprint) => '<div class="header-cell sprint-head"><strong>' + sprint.date + '</strong></div>').join('') + '</div>'; const rows = DISPLAY_ROLES.map((role) => '<div class="capacity-row"><div class="capacity-label"><span class="live-dot"></span><b>Загрузка · ' + ROLE_LABELS[role] + '</b></div>' + SPRINTS.map((sprint) => { const used = visibleFeatures().reduce((sum, feature) => sum + effectiveValue(feature, sprint.id, role), 0); const percent = Math.round(used * 100); const tone = percent > 100 ? 'over' : percent < 65 ? 'low' : ''; return '<div class="capacity-cell ' + tone + '"><span class="capacity-part plan"><b>' + formatNumber(used) + '</b></span><span class="capacity-part capability"><b>1</b></span><span class="capacity-part load"><b>' + percent + '%</b></span></div>'; }).join('') + '</div>').join(''); return headers + rows; }
@@ -469,6 +470,14 @@ function openModal(feature = null) {
   value('researchGoalInput', feature?.researchGoal || '');
   value('researchBriefInput', feature?.researchBrief || '');
   document.querySelector('#descriptionEditor').innerHTML = feature?.descriptionHtml || '';
+  const figmaUrl = safeExternalUrl(feature?.figmaUrl);
+  const figmaPreview = document.querySelector('#figmaPreview');
+  const figmaPreviewLink = document.querySelector('#figmaPreviewLink');
+  if (figmaPreview && figmaPreviewLink) {
+    figmaPreview.hidden = !figmaUrl;
+    if (figmaUrl) figmaPreviewLink.href = figmaUrl;
+    else figmaPreviewLink.removeAttribute('href');
+  }
   const deleteButton = document.querySelector('#deleteTaskButton');
   if (deleteButton) deleteButton.hidden = !feature;
   refreshResearchFields();
@@ -727,11 +736,12 @@ const legacySyncFeature = syncFeature;
 syncFeature = async function syncFeatureWithDescription(feature) {
   const result = await legacySyncFeature(feature);
   const descriptionHtml = result?.descriptionHtml || result?.feature?.descriptionHtml;
+  const figmaUrl = result?.figmaUrl || result?.feature?.figmaUrl || '';
   if (descriptionHtml) {
     feature.descriptionHtml = descriptionHtml;
-    persist();
-    render();
   }
+  if (figmaUrl) feature.figmaUrl = figmaUrl;
+  if (descriptionHtml || figmaUrl) { persist(); render(); window.dispatchEvent(new Event('planroom:features-updated')); }
   return result;
 };
 
@@ -744,16 +754,22 @@ hydrateExternalSync = async function hydrateConfluenceAndJira() {
       title: feature.title,
       confluence: feature.confluence,
       descriptionHtml: feature.descriptionHtml,
+      figmaUrl: feature.figmaUrl || '',
       jiraKey: feature.jiraKey,
     }));
     if (features.length) {
-      const response = await fetch('/api/refresh-confluence', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ features }) });
+      const bridgeBase = String(window.PLANROOM_SHARED_CONFIG?.bridgeBase || '').replace(/\/$/, '');
+      const refreshUrl = bridgeBase ? `${bridgeBase}/api/refresh-confluence` : '/api/refresh-confluence';
+      const response = await fetch(refreshUrl, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ features }) });
       const result = await response.json();
       if (!response.ok || !result.ok) throw new Error(result.error || 'Не удалось обновить описания из Confluence');
       (result.updates || []).forEach((update) => {
         const feature = state.features.find((item) => item.id === update.id);
-        if (!feature || !update.descriptionHtml) return;
-        Object.assign(feature, { descriptionHtml: update.descriptionHtml, confluence: update.confluenceUrl || feature.confluence, jiraKey: update.epicKey || feature.jiraKey, sync: { ...(feature.sync || {}), confluenceCheckedAt: result.refreshedAt } });
+        if (!feature) return;
+        const hasDescription = Boolean(update.descriptionHtml);
+        const hasFigma = typeof update.figmaUrl === 'string';
+        if (!hasDescription && !hasFigma && !update.confluenceUrl && !update.epicKey) return;
+        Object.assign(feature, { ...(hasDescription ? { descriptionHtml: update.descriptionHtml } : {}), ...(hasFigma ? { figmaUrl: update.figmaUrl } : {}), confluence: update.confluenceUrl || feature.confluence, jiraKey: update.epicKey || feature.jiraKey, sync: { ...(feature.sync || {}), confluenceCheckedAt: result.refreshedAt } });
         refreshResearchBrief(feature);
         changed = true;
       });
@@ -762,7 +778,7 @@ hydrateExternalSync = async function hydrateConfluenceAndJira() {
     console.warn('Не удалось подтянуть описания из Confluence', error);
   }
   await legacyHydrateExternalSync();
-  if (changed) { persist(); render(); showToast('Описания из Confluence обновлены.'); }
+  if (changed) { persist(); render(); window.dispatchEvent(new Event('planroom:features-updated')); showToast('Описания и макеты из Confluence обновлены.'); }
 };
 
 // Проверяем Confluence при открытии и затем не чаще одного раза в неделю, пока планировщик открыт.

@@ -48,10 +48,10 @@ function confluenceTitle(feature) {
 }
 
 const DESCRIPTION_SECTIONS = [
-  { key: 'task', heading: '1. Описание задачи', aliases: ['описание задачи', 'контекст'] },
+  { key: 'task', heading: '1. Описание задачи', aliases: ['описание задачи', 'контекст', 'контекст и задача', 'задача'] },
   { key: 'hypothesis', heading: '2. Гипотеза', aliases: ['гипотеза'] },
-  { key: 'solution', heading: '3. Решение', aliases: ['решение', 'вариант решения'] },
-  { key: 'designer', heading: '4. Описание для дизайнера', aliases: ['описание для дизайнера'] },
+  { key: 'solution', heading: '3. Решение', aliases: ['решение', 'вариант решения', 'контекст решения', 'решение задачи'] },
+  { key: 'designer', heading: '4. Описание для дизайнера', aliases: ['описание для дизайнера', 'задача на дизайнера', 'описание задачи для дизайнера', 'для дизайнера'] },
 ];
 
 function decodeHtml(value) {
@@ -110,13 +110,14 @@ function sanitizeStorageHtml(value) {
 function extractDescriptionSections(value) {
   const html = String(value || '');
   const sections = Object.fromEntries(DESCRIPTION_SECTIONS.map(({ key }) => [key, '']));
-  const headings = [...html.matchAll(/<h([1-6])\b[^>]*>[\s\S]*?<\/h\1>/gi)];
+  const headings = [...html.matchAll(/<(h[1-6]|p|div)\b[^>]*>[\s\S]*?<\/\1>/gi)]
+    .filter((match) => Boolean(sectionForHeading(match[0].replace(/^<[^>]+>/i, '').replace(/<\/[^>]+>$/i, ''))))
+    .map((match) => ({ ...match, headingHtml: match[0].replace(/^<[^>]+>/i, '').replace(/<\/[^>]+>$/i, '') }));
   let active = '';
   let cursor = 0;
   headings.forEach((match) => {
     if (active) sections[active] += html.slice(cursor, match.index);
-    const headingHtml = match[0].replace(/^<h[1-6]\b[^>]*>/i, '').replace(/<\/h[1-6]>$/i, '');
-    const section = sectionForHeading(headingHtml);
+    const section = sectionForHeading(match.headingHtml);
     if (section) active = section.key;
     else active = '';
     cursor = match.index + match[0].length;
@@ -129,6 +130,23 @@ function extractDescriptionSections(value) {
   return { sections: cleanedSections, hasContent: DESCRIPTION_SECTIONS.some(({ key }) => hasMeaningfulHtml(cleanedSections[key])) };
 }
 
+function extractConfluenceHeader(value) {
+  const html = String(value || '');
+  const labels = [...html.matchAll(/\b(Релиз|Эпик|Макеты|AB\s*[-–—]?\s*тесты|A\s*\/\s*B\s*[-–—]?\s*тесты|Результаты)\s*:/giu)];
+  const fields = {};
+  labels.forEach((match, index) => {
+    const label = plainText(match[1]).toLowerCase().replace(/\s+/g, ' ');
+    const next = labels[index + 1]?.index ?? html.length;
+    const segment = html.slice(match.index + match[0].length, next);
+    const links = [...segment.matchAll(/(?:href|src)=["']([^"']+)["']/giu)].map((item) => decodeHtml(item[1]));
+    fields[label] = { text: plainText(segment), links };
+  });
+  const layouts = fields['макеты'] || { text: '', links: [] };
+  const figmaUrl = [...layouts.links, ...String(layouts.text).match(/https?:\/\/[^\s<>"']+/giu) || []]
+    .find((url) => /figma\.com/i.test(url)) || '';
+  return { fields, figmaUrl };
+}
+
 function normalizedDescriptionHtml(value) {
   const extracted = extractDescriptionSections(value);
   return DESCRIPTION_SECTIONS.map(({ key, heading }) => `<h2>${heading}</h2>${sanitizeStorageHtml(extracted.sections[key]) || '<p></p>'}`).join('');
@@ -136,7 +154,9 @@ function normalizedDescriptionHtml(value) {
 
 function confluenceBody(feature, epicUrl = '', descriptionHtml = feature.descriptionHtml || '') {
   const description = normalizedDescriptionHtml(descriptionHtml);
-  return `<p>Релиз:</p><p>Эпик: ${epicUrl ? `<a href="${epicUrl}">${epicUrl}</a>` : ''}</p><p>Макеты:</p><p>AB-тесты:</p><p>Результаты:</p>${description}`;
+  const figmaUrl = /^https?:\/\//i.test(String(feature.figmaUrl || '')) ? String(feature.figmaUrl) : '';
+  const layouts = figmaUrl ? `<a href="${figmaUrl}">Фигма</a>` : '';
+  return `<p>Релиз:</p><p>Эпик: ${epicUrl ? `<a href="${epicUrl}">${epicUrl}</a>` : ''}</p><p>Макеты: ${layouts}</p><p>AB-тесты:</p><p>Результаты:</p>${description}`;
 }
 
 function confluencePageIdFromUrl(value) {
@@ -188,11 +208,13 @@ async function readConfluenceDescription(pageId) {
   const page = await apiRequest(`${CONFIG.confluenceBase}/rest/api/content/${pageId}?expand=body.storage,version`, { headers });
   const storage = page.body?.storage?.value || '';
   const extracted = extractDescriptionSections(storage);
+  const header = extractConfluenceHeader(storage);
   return {
     page,
     pageId: String(page.id || pageId),
     confluenceUrl: `${CONFIG.confluenceBase}/pages/viewpage.action?pageId=${page.id || pageId}`,
     descriptionHtml: extracted.hasContent ? normalizedDescriptionHtml(storage) : '',
+    figmaUrl: header.figmaUrl,
     hasContent: extracted.hasContent,
   };
 }
@@ -436,6 +458,7 @@ async function syncFeature(feature) {
     const suppliedPageId = record.confluencePageId || confluencePageIdFromUrl(feature.confluence);
     const currentPage = suppliedPageId ? await readConfluenceDescription(suppliedPageId) : null;
     let effectiveFeature = { ...feature };
+    if (currentPage) effectiveFeature = { ...effectiveFeature, figmaUrl: currentPage.figmaUrl || '' };
     if (currentPage?.hasContent) effectiveFeature = { ...effectiveFeature, descriptionHtml: currentPage.descriptionHtml };
     const page = currentPage?.page ? { id: currentPage.pageId } : await createConfluence(effectiveFeature);
     record.confluencePageId = page.id;
@@ -445,7 +468,7 @@ async function syncFeature(feature) {
     if (!currentPage?.hasContent) await updateConfluence(page.id, effectiveFeature, jira.epicUrl);
     await ensureJiraConfluenceLink(record.epicKey, effectiveFeature, record.confluenceUrl);
     record.jiraConfluenceLinkAdded = true;
-    record.feature = { ...effectiveFeature, confluence: record.confluenceUrl, jiraKey: record.epicKey };
+    record.feature = { ...effectiveFeature, confluence: record.confluenceUrl, jiraKey: record.epicKey, figmaUrl: effectiveFeature.figmaUrl || '' };
     record.descriptionHtml = effectiveFeature.descriptionHtml || '';
     record.status = 'synced'; record.error = ''; record.updatedAt = new Date().toISOString();
     store[feature.id] = record; await writeStore(store);
@@ -474,14 +497,16 @@ async function refreshConfluenceRecords(features = [], { dryRun = false } = {}) 
       record.id = record.id || feature.id;
       record.confluencePageId = currentPage.pageId;
       record.confluenceUrl = currentPage.confluenceUrl;
+      record.figmaUrl = currentPage.figmaUrl || effectiveFeature.figmaUrl || '';
       if (currentPage.hasContent) {
         record.descriptionHtml = currentPage.descriptionHtml;
-        record.feature = { ...effectiveFeature, descriptionHtml: currentPage.descriptionHtml, confluence: currentPage.confluenceUrl };
+        record.feature = { ...effectiveFeature, descriptionHtml: currentPage.descriptionHtml, figmaUrl: record.figmaUrl, confluence: currentPage.confluenceUrl };
       } else if (effectiveFeature.descriptionHtml && !dryRun) {
         const descriptionHtml = normalizedDescriptionHtml(effectiveFeature.descriptionHtml);
         await updateConfluence(currentPage.pageId, { ...effectiveFeature, descriptionHtml }, record.epicUrl || '');
         record.descriptionHtml = descriptionHtml;
-        record.feature = { ...effectiveFeature, descriptionHtml, confluence: currentPage.confluenceUrl };
+        record.figmaUrl = effectiveFeature.figmaUrl || '';
+        record.feature = { ...effectiveFeature, descriptionHtml, figmaUrl: record.figmaUrl, confluence: currentPage.confluenceUrl };
       }
       if (record.epicKey && record.confluenceUrl && !record.jiraConfluenceLinkAdded && !dryRun) {
         try {
@@ -494,7 +519,7 @@ async function refreshConfluenceRecords(features = [], { dryRun = false } = {}) 
       }
       record.confluenceCheckedAt = new Date().toISOString();
       if (!dryRun) store[record.id] = record;
-      updates.push({ id: record.id, descriptionHtml: record.descriptionHtml || '', confluenceUrl: record.confluenceUrl, epicKey: record.epicKey || '' });
+      updates.push({ id: record.id, descriptionHtml: record.descriptionHtml || '', figmaUrl: record.figmaUrl || '', confluenceUrl: record.confluenceUrl, epicKey: record.epicKey || '' });
     } catch (error) {
       errors.push({ id: record.id || feature.id, error: error.message });
     }
