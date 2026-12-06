@@ -42,6 +42,10 @@
   function setStatus(text, tone = '') { const element = document.querySelector('#sharedStatus'); if (!element) return; element.textContent = text; element.dataset.tone = tone; element.title = tone === 'error' ? text : ''; }
   function showToastSafe(message) { if (typeof window.showToast === 'function') window.showToast(message); else console.warn(message); }
   function authCooldownRemaining() { const until = Number(localStorage.getItem(AUTH_COOLDOWN_KEY) || 0); return Math.max(0, Math.ceil((until - Date.now()) / 1000)); }
+  function authRateLimitMessage(error) {
+    const message = String(error?.message || '').toLowerCase();
+    return message.includes('email rate limit exceeded') || message.includes('over_email_send_rate_limit') || message.includes('email send rate limit');
+  }
   function setAuthCooldown(seconds) {
     const duration = Math.max(1, Number(seconds) || 60);
     localStorage.setItem(AUTH_COOLDOWN_KEY, String(Date.now() + duration * 1000));
@@ -159,6 +163,12 @@
     catch (error) {
       const retryAfter = Number(String(error.message || '').match(/after\s+(\d+)\s+seconds?/i)?.[1] || 0);
       if (retryAfter) { setAuthCooldown(retryAfter); setStatus(`Письмо уже отправлено. Повторите через ${retryAfter} сек.`, 'busy'); }
+      else if (authRateLimitMessage(error)) {
+        setAuthCooldown(3600);
+        setStatus('Лимит отправки email проекта исчерпан. Обычно он сбрасывается примерно через час; для стабильного входа подключите собственный SMTP в Supabase.', 'error');
+        const hint = document.querySelector('#ownerAuthHint');
+        if (hint) { hint.dataset.cooldown = 'true'; hint.textContent = 'Лимит встроенной почты Supabase исчерпан. Повторите позже или подключите Custom SMTP.'; }
+      }
       else { setStatus(`Не удалось отправить ссылку: ${error.message}`, 'error'); button.disabled = false; }
     }
   }
