@@ -17,6 +17,7 @@
   let syncInFlight = false;
   let localDirty = false;
   let pollTimer = null;
+  let lastRemoteSignature = '';
 
   function jsonHeaders(prefer = '', token = '') {
     return { apikey: config.anonKey, Authorization: `Bearer ${token || session?.access_token || config.anonKey}`, 'Content-Type': 'application/json', ...(prefer ? { Prefer: prefer } : {}) };
@@ -64,6 +65,20 @@
   function writeLocalFeatures(features) { localStorage.setItem(STORAGE_KEY, JSON.stringify(features)); localStorage.setItem('planroom-remote-initialized-v2', '1'); }
   function localRows() { return readLocalFeatures().map((payload, position) => ({ id: String(payload.id), payload, position })); }
   function sameFeatures(left, right) { return JSON.stringify(left) === JSON.stringify(right); }
+  function remoteSignature(features) { return JSON.stringify(features || []); }
+
+  function applyRemoteFeatures(remote) {
+    writeLocalFeatures(remote);
+    if (typeof window.applySharedFeatures === 'function') {
+      window.applySharedFeatures(remote);
+      return;
+    }
+    if (typeof window.render === 'function') {
+      window.render();
+      return;
+    }
+    window.location.reload();
+  }
 
   function mergeGuestEstimates(rows, guestRows) {
     const overlays = new Map((guestRows || []).map((row) => [String(row.task_id), row]));
@@ -81,16 +96,17 @@
   async function pushLocal({ quiet = false } = {}) {
     if (!configured || !isOwner || syncInFlight) return;
     syncInFlight = true; localDirty = false; setStatus('Сохраняю…', 'busy');
-    try { await request(`/${tasksTable}?on_conflict=id`, { method: 'POST', headers: { Prefer: 'resolution=merge-duplicates,return=minimal' }, body: JSON.stringify(localRows()) }); localStorage.setItem('planroom-remote-initialized-v2', '1'); if (!quiet) setStatus('Общие данные обновлены'); }
+    try { await request(`/${tasksTable}?on_conflict=id`, { method: 'POST', headers: { Prefer: 'resolution=merge-duplicates,return=minimal' }, body: JSON.stringify(localRows()) }); localStorage.setItem('planroom-remote-initialized-v2', '1'); lastRemoteSignature = ''; if (!quiet) setStatus('Общие данные обновлены'); }
     catch (error) { localDirty = true; setStatus(`Ошибка сохранения: ${error.message}`, 'error'); showToastSafe('Не удалось сохранить изменения владельца.'); }
     finally { syncInFlight = false; }
   }
   async function pullRemote({ seedIfEmpty = true } = {}) {
     if (!configured) { setStatus('Нужна настройка общей базы', 'error'); return; }
     try {
-      const remote = await readRemoteSnapshot(); const local = readLocalFeatures();
-      if (!remote.length && seedIfEmpty && local.length && isOwner) { await pushLocal({ quiet: true }); setStatus('Общие данные инициализированы'); return; }
-      if (remote.length && !localDirty && !sameFeatures(local, remote)) { writeLocalFeatures(remote); setStatus('Получены изменения коллег'); window.location.reload(); return; }
+      const remote = await readRemoteSnapshot(); const local = readLocalFeatures(); const signature = remoteSignature(remote);
+      if (!remote.length && seedIfEmpty && local.length && isOwner) { await pushLocal({ quiet: true }); lastRemoteSignature = signature; setStatus('Общие данные инициализированы'); return; }
+      if (signature !== lastRemoteSignature && remote.length && !localDirty && !sameFeatures(local, remote)) { applyRemoteFeatures(remote); setStatus('Получены изменения коллег'); }
+      lastRemoteSignature = signature;
       setStatus(isOwner ? 'Общий режим · вы владелец' : 'Общий режим · доступ коллеги');
     } catch (error) { setStatus(`Общая база недоступна: ${error.message}`, 'error'); }
   }
@@ -162,7 +178,7 @@
     document.addEventListener('drop', (event) => { if (isOwner && event.target.closest?.('.gantt-row')) setTimeout(() => void pushLocal(), 300); }, true);
     document.querySelector('#taskForm')?.addEventListener('submit', () => { if (isOwner) setTimeout(() => void pushLocal(), 900); }, true);
   }
-  async function poll() { if (document.visibilityState === 'hidden' || localDirty || syncInFlight) return; try { const remote = await readRemoteSnapshot(); const local = readLocalFeatures(); if (remote.length && !sameFeatures(local, remote)) { writeLocalFeatures(remote); setStatus('Получены изменения коллег'); window.location.reload(); } } catch (error) { setStatus(`Ошибка обновления: ${error.message}`, 'error'); } }
+  async function poll() { if (document.visibilityState === 'hidden' || localDirty || syncInFlight) return; try { const remote = await readRemoteSnapshot(); const local = readLocalFeatures(); const signature = remoteSignature(remote); if (signature !== lastRemoteSignature && remote.length && !sameFeatures(local, remote)) { applyRemoteFeatures(remote); setStatus('Получены изменения коллег'); } lastRemoteSignature = signature; } catch (error) { setStatus(`Ошибка обновления: ${error.message}`, 'error'); } }
 
   async function init() {
     installStaticApiStubs(); addSharedStyles(); addStatusAndAuth(); addGuestNote(); addCommentsPanel(); observeModal(); setupOwnerSyncListeners();
