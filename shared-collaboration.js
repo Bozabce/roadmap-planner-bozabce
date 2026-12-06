@@ -11,6 +11,7 @@
   const tasksTable = config.tasksTable || 'planroom_tasks';
   const commentsTable = config.commentsTable || 'planroom_comments';
   const guestEstimatesTable = config.guestEstimatesTable || 'planroom_guest_estimates';
+  const bridgeBase = String(config.bridgeBase || 'http://127.0.0.1:4174').replace(/\/$/, '');
   const pollMs = Math.max(5000, Number(config.pollMs || 10000));
   let session = null;
   let user = null;
@@ -75,7 +76,7 @@
     style.textContent = `
       .shared-status{display:inline-flex;align-items:center;gap:5px;margin-left:10px;padding:4px 7px;border-radius:999px;background:#edf7ef;color:#4b8065;font:10px 'DM Mono',monospace;white-space:nowrap}.shared-status:before{content:'';width:6px;height:6px;border-radius:50%;background:#49a675}.shared-status[data-tone=busy]{background:#fff7df;color:#8a6a27}.shared-status[data-tone=busy]:before{background:#d39a2e}.shared-status[data-tone=error]{background:#fff0ed;color:#ad574a}.shared-status[data-tone=error]:before{background:#cf5e4e}
       .owner-auth{display:inline-flex;align-items:center;gap:6px;margin-left:8px}.owner-auth button{border:1px solid #dce8df;border-radius:6px;background:#fff;color:#3d7259;padding:5px 8px;font:10px 'DM Mono',monospace;cursor:pointer}.owner-auth form{display:none;gap:5px}.owner-auth.open form{display:flex}.owner-auth input{width:205px;border:1px solid #dce8df;border-radius:6px;padding:5px 7px;font:10px 'DM Mono',monospace}.owner-auth small{color:#729080;font:10px 'DM Mono',monospace}.guest-only-note{display:none;margin:9px 0 0;padding:8px 10px;border-radius:7px;background:#f1f7ff;color:#5a7891;font-size:10px}.guest-mode .guest-only-note{display:block}.guest-mode #addButton,.guest-mode #importButton{display:none}.guest-mode .modal-note{display:none}.guest-mode #taskForm .form-field,.guest-mode #taskForm .form-divider,.guest-mode #taskForm .editor-shell,.guest-mode #taskForm .inline-check{opacity:.7}.guest-mode #taskForm .estimate-box.groomed{opacity:1;outline:2px solid #c6e3d0}.guest-mode #taskForm .estimate-box.groomed:before{content:'Можно изменить';display:block;color:#3d805e;font:9px 'DM Mono',monospace;text-transform:uppercase}.guest-mode [data-guest-disabled=true]{pointer-events:none;background:#f5f7f5;color:#9aa6a1}
-      .comments-panel{margin-top:20px;padding-top:17px;border-top:1px solid #e6ece7}.comments-head{display:flex;align-items:baseline;justify-content:space-between;gap:12px;margin-bottom:9px}.comments-head strong{font-size:12px;color:#34443e}.comments-head small{color:#91a09a;font-size:10px}.comments-list{display:grid;gap:7px;max-height:220px;overflow:auto;margin-bottom:10px}.comment-item{padding:8px 10px;border:1px solid #e8eee9;border-radius:7px;background:#fbfdfb}.comment-meta{display:flex;justify-content:space-between;gap:10px;color:#82908a;font:9px 'DM Mono',monospace;margin-bottom:4px}.comment-author{font-weight:700;color:#4a7560}.comment-body{color:#43524c;font-size:11px;line-height:1.45;white-space:pre-wrap;overflow-wrap:anywhere}.comment-empty{padding:11px;border-radius:7px;background:#f7faf7;color:#97a39e;font-size:10px}.comment-form{display:grid;grid-template-columns:170px 1fr auto;gap:7px;align-items:end}.comment-form label{display:grid;gap:4px}.comment-form label span{font-size:9px;color:#71807b;font-weight:700}.comment-form input,.comment-form textarea{width:100%;border:1px solid #dfe8e1;border-radius:6px;padding:8px;color:#34443e;background:#fff;font:11px inherit;outline-color:#79bb91}.comment-form textarea{min-height:36px;resize:vertical}.comment-form button{height:34px;border:0;border-radius:6px;padding:0 10px;background:#12383a;color:#fff;font-size:10px;cursor:pointer}.comment-form button:disabled{opacity:.5;cursor:wait}@media(max-width:700px){.comment-form{grid-template-columns:1fr}.comment-form button{width:100%}.owner-auth{margin-left:0;margin-top:5px}.owner-auth.open form{flex-wrap:wrap}}
+      .comments-panel{margin-top:20px;padding-top:17px;border-top:1px solid #e6ece7}.comments-head{display:flex;align-items:baseline;justify-content:space-between;gap:12px;margin-bottom:9px}.comments-head strong{font-size:12px;color:#34443e}.comments-head small{color:#91a09a;font-size:10px}.comments-list{display:grid;gap:7px;max-height:220px;overflow:auto;margin-bottom:10px}.comment-item{padding:8px 10px;border:1px solid #e8eee9;border-radius:7px;background:#fbfdfb}.comment-meta{display:flex;justify-content:space-between;gap:10px;color:#82908a;font:9px 'DM Mono',monospace;margin-bottom:4px}.comment-author{font-weight:700;color:#4a7560}.comment-body{color:#43524c;font-size:11px;line-height:1.45;white-space:pre-wrap;overflow-wrap:anywhere}.comment-empty{padding:11px;border-radius:7px;background:#f7faf7;color:#97a39e;font-size:10px}.comment-form{display:grid;grid-template-columns:170px 1fr auto;gap:7px;align-items:end}.comment-form label{display:grid;gap:4px}.comment-form label span{font-size:9px;color:#71807b;font-weight:700}.comment-form input,.comment-form textarea{width:100%;border:1px solid #dfe8e1;border-radius:6px;padding:8px;color:#34443e;background:#fff;font:11px inherit;outline-color:#79bb91}.comment-form textarea{min-height:36px;resize:vertical}.comment-form button{height:34px;border:0;border-radius:6px;padding:0 10px;background:#12383a;color:#fff;font-size:10px;cursor:pointer}.comment-form button:disabled{opacity:.5;cursor:wait}.danger-button{margin-right:auto;border:1px solid #f0c7c1;border-radius:7px;background:#fff4f2;color:#b34f43;padding:9px 12px;font-size:11px;cursor:pointer}.danger-button:hover{background:#ffe7e2}.danger-button:disabled{opacity:.55;cursor:wait}@media(max-width:700px){.comment-form{grid-template-columns:1fr}.comment-form button{width:100%}.owner-auth{margin-left:0;margin-top:5px}.owner-auth.open form{flex-wrap:wrap}}
     `; document.head.append(style);
   }
 
@@ -130,12 +131,24 @@
     catch (error) { localDirty = true; setStatus(`Ошибка сохранения: ${error.message}`, 'error'); showToastSafe('Не удалось сохранить изменения владельца.'); }
     finally { syncInFlight = false; }
   }
+  async function deleteSharedFeature(feature) {
+    if (!isOwner) throw new Error('Удалять задачи может только владелец планировщика.');
+    const bridgeResponse = await fetch(`${bridgeBase}/api/delete-task`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(feature) });
+    const bridgeText = await bridgeResponse.text(); let bridgeResult = null;
+    try { bridgeResult = bridgeText ? JSON.parse(bridgeText) : null; } catch { bridgeResult = null; }
+    if (!bridgeResponse.ok || !bridgeResult?.ok) throw new Error(bridgeResult?.error || 'Защищённый bridge удаления недоступен. Убедитесь, что локальный планировщик запущен.');
+    await request(`/${tasksTable}?id=eq.${encodeURIComponent(feature.id)}`, { method: 'DELETE', headers: { Prefer: 'return=minimal' } });
+    writeLocalFeatures(readLocalFeatures().filter((item) => String(item.id) !== String(feature.id)));
+    lastRemoteSignature = '';
+    return bridgeResult.deletion || {};
+  }
+  window.planroomDeleteSharedFeature = deleteSharedFeature;
   async function pullRemote({ seedIfEmpty = true } = {}) {
     if (!configured) { setStatus('Нужна настройка общей базы', 'error'); return; }
     try {
       const remote = await readRemoteSnapshot(); const local = readLocalFeatures(); const signature = remoteSignature(remote);
       if (!remote.length && seedIfEmpty && local.length && isOwner) { await pushLocal({ quiet: true }); lastRemoteSignature = signature; setStatus('Общие данные инициализированы'); return; }
-      if (signature !== lastRemoteSignature && remote.length && !localDirty && !sameFeatures(local, remote)) { applyRemoteFeatures(remote); setStatus('Получены изменения коллег'); }
+      if (signature !== lastRemoteSignature && !localDirty && !sameFeatures(local, remote)) { applyRemoteFeatures(remote); setStatus('Получены изменения коллег'); }
       lastRemoteSignature = signature;
       setStatus(isOwner ? 'Общий режим · вы владелец' : 'Общий режим · доступ коллеги');
     } catch (error) { setStatus(`Общая база недоступна: ${error.message}`, 'error'); }
@@ -195,6 +208,8 @@
     const form = document.querySelector('#taskForm'); if (!form) return;
     document.querySelectorAll('[data-plan],[data-phase],[data-status]').forEach((element) => { element.disabled = !isOwner; element.dataset.guestDisabled = String(!isOwner); });
     document.querySelectorAll('.gantt-row').forEach((row) => { row.draggable = isOwner; });
+    const deleteButton = document.querySelector('#deleteTaskButton');
+    if (deleteButton) deleteButton.hidden = !isOwner || !document.querySelector('#editingId')?.value;
     const modalOpen = !document.querySelector('#modalBackdrop')?.hidden; if (!modalOpen || isOwner) return;
     form.classList.add('guest-mode');
     form.querySelectorAll('input,select,textarea,[contenteditable=true]').forEach((element) => { const allowed = ['groomedBack', 'groomedFront', 'groomedQa', 'commentAuthor', 'commentBody'].includes(element.id); if (element.id === 'editingId') return; if (element.matches('[contenteditable=true]')) element.contentEditable = 'false'; else element.disabled = !allowed; });
@@ -220,7 +235,7 @@
     document.addEventListener('drop', (event) => { if (isOwner && event.target.closest?.('.gantt-row')) setTimeout(() => void pushLocal(), 300); }, true);
     document.querySelector('#taskForm')?.addEventListener('submit', () => { if (isOwner) setTimeout(() => void pushLocal(), 900); }, true);
   }
-  async function poll() { if (document.visibilityState === 'hidden' || localDirty || syncInFlight) return; try { const remote = await readRemoteSnapshot(); const local = readLocalFeatures(); const signature = remoteSignature(remote); if (signature !== lastRemoteSignature && remote.length && !sameFeatures(local, remote)) { applyRemoteFeatures(remote); setStatus('Получены изменения коллег'); } lastRemoteSignature = signature; } catch (error) { setStatus(`Ошибка обновления: ${error.message}`, 'error'); } }
+  async function poll() { if (document.visibilityState === 'hidden' || localDirty || syncInFlight) return; try { const remote = await readRemoteSnapshot(); const local = readLocalFeatures(); const signature = remoteSignature(remote); if (signature !== lastRemoteSignature && !sameFeatures(local, remote)) { applyRemoteFeatures(remote); setStatus('Получены изменения коллег'); } lastRemoteSignature = signature; } catch (error) { setStatus(`Ошибка обновления: ${error.message}`, 'error'); } }
 
   async function init() {
     installStaticApiStubs(); addSharedStyles(); addStatusAndAuth(); addGuestNote(); addCommentsPanel(); observeModal(); setupOwnerSyncListeners();

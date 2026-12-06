@@ -356,6 +356,55 @@ async function ensureJiraConfluenceLink(epicKey, feature, confluenceUrl) {
   return true;
 }
 
+async function jiraSearchEpicChildren(epicKey) {
+  if (!epicKey) return [];
+  const jql = `("Epic Link" = ${epicKey} OR parent = ${epicKey})`;
+  const result = await apiRequest(`${CONFIG.jiraBase}/rest/api/2/search?jql=${encodeURIComponent(jql)}&fields=key&maxResults=1000`, { headers: authHeaders(CONFIG.jiraToken, CONFIG.jiraUser) });
+  return (result.issues || []).map((issue) => issue.key).filter(Boolean);
+}
+
+async function jiraDeleteIssue(issueKey) {
+  if (!issueKey) return { key: issueKey, deleted: false };
+  try {
+    await apiRequest(`${CONFIG.jiraBase}/rest/api/2/issue/${encodeURIComponent(issueKey)}?deleteSubtasks=true`, { method: 'DELETE', headers: authHeaders(CONFIG.jiraToken, CONFIG.jiraUser) });
+    return { key: issueKey, deleted: true };
+  } catch (error) {
+    if (/^404\b/.test(String(error.message || ''))) return { key: issueKey, deleted: false, alreadyMissing: true };
+    throw error;
+  }
+}
+
+async function confluenceDeletePage(pageId) {
+  if (!pageId) return { pageId, deleted: false };
+  try {
+    await apiRequest(`${CONFIG.confluenceBase}/rest/api/content/${encodeURIComponent(pageId)}`, { method: 'DELETE', headers: authHeaders(CONFIG.confluenceToken, process.env.PLANROOM_CONFLUENCE_USER) });
+    return { pageId, deleted: true };
+  } catch (error) {
+    if (/^404\b/.test(String(error.message || ''))) return { pageId, deleted: false, alreadyMissing: true };
+    throw error;
+  }
+}
+
+async function deleteTask(feature = {}) {
+  const store = await readStore();
+  const id = String(feature.id || '');
+  const record = id ? (store[id] || {}) : {};
+  const source = { ...(record.feature || {}), ...feature };
+  const confluencePageId = String(record.confluencePageId || confluencePageIdFromUrl(record.confluenceUrl || source.confluence || feature.sync?.confluenceUrl) || '');
+  const epicKey = String(record.epicKey || source.jiraKey || feature.sync?.epicKey || '');
+  const missing = requireConfig();
+  if (missing.length) throw new Error(`Не настроены доступы интеграции: ${missing.join(', ')}`);
+
+  const jiraChildren = epicKey ? await jiraSearchEpicChildren(epicKey) : [];
+  const jiraTasks = [...new Set([...(record.tasks || []), ...jiraChildren].map(String).filter(Boolean))];
+  const deletedTasks = [];
+  for (const taskKey of jiraTasks) deletedTasks.push(await jiraDeleteIssue(taskKey));
+  const deletedEpic = epicKey ? await jiraDeleteIssue(epicKey) : { key: '', deleted: false };
+  const deletedConfluence = confluencePageId ? await confluenceDeletePage(confluencePageId) : { pageId: '', deleted: false };
+  if (id) { delete store[id]; await writeStore(store); }
+  return { id, epicKey, confluencePageId, jiraTasks: deletedTasks, epic: deletedEpic, confluence: deletedConfluence };
+}
+
 async function syncFeature(feature) {
   const store = await readStore();
   const existing = store[feature.id] || { id: feature.id, status: 'pending', attempts: 0 };
@@ -477,6 +526,11 @@ const server = createServer(async (req, res) => {
       const feature = await readBody(req);
       if (!feature.id || !feature.title) return send(res, 400, { ok: false, error: 'Нужны id и title задачи' });
       try { return send(res, 200, { ok: true, sync: await syncFeature(feature) }); } catch (error) { return send(res, 502, { ok: false, error: error.message, sync: (await readStore())[feature.id] }); }
+    }
+    if (url.pathname === '/api/delete-task' && req.method === 'POST') {
+      const feature = await readBody(req);
+      if (!feature.id) return send(res, 400, { ok: false, error: 'Нужен id задачи' });
+      try { return send(res, 200, { ok: true, deletion: await deleteTask(feature) }); } catch (error) { return send(res, 502, { ok: false, error: error.message }); }
     }
     const match = url.pathname.match(/^\/api\/sync\/([^/]+)$/);
     if (match && req.method === 'GET') return send(res, 200, { ok: true, sync: (await readStore())[decodeURIComponent(match[1])] || null });
