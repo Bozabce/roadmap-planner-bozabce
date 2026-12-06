@@ -69,8 +69,8 @@ const TECHNICAL_HEADER_FIELD_RE = /^(?:релиз|эпик|макеты|ab\s*[-�
 
 function htmlTextLines(value) {
   return decodeHtml(String(value || '')
-    .replace(/<\s*(?:br|p|div|li|tr|h[1-6])\b[^>]*\/?>/gi, '\n')
-    .replace(/<\s*\/(?:p|div|li|tr|h[1-6])\s*>/gi, '\n')
+    .replace(/<\s*(?:br|p|div|li|tr|h[1-6]|table|thead|tbody|ul|ol|blockquote|pre|figure|figcaption)\b[^>]*\/?>/gi, '\n')
+    .replace(/<\s*\/(?:p|div|li|tr|h[1-6]|table|thead|tbody|ul|ol|blockquote|pre|figure|figcaption)\s*>/gi, '\n')
     .replace(/<[^>]*>/g, ' '))
     .split(/\n+/)
     .map((line) => line.replace(/\s+/g, ' ').trim())
@@ -110,7 +110,7 @@ function sanitizeStorageHtml(value) {
 function htmlBlocks(value) {
   return String(value || '')
     .replace(/<br\b[^>]*\/?>/giu, '\n')
-    .replace(/<\/?(?:p|div|li|tr|td|th|h[1-6])\b[^>]*>/giu, '\n')
+    .replace(/<\/?(?:p|div|li|tr|td|th|h[1-6]|table|thead|tbody|ul|ol|blockquote|pre|figure|figcaption)\b[^>]*>/giu, '\n')
     .split(/\n+/)
     .map((block) => block.trim())
     .filter(Boolean);
