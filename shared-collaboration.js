@@ -18,6 +18,7 @@
   let isOwner = false;
   let syncInFlight = false;
   let localDirty = false;
+  let pendingFeatureSync = false;
   let pollTimer = null;
   let lastRemoteSignature = '';
   let authCooldownTimer = null;
@@ -235,6 +236,7 @@
     document.addEventListener('drop', (event) => { if (isOwner && event.target.closest?.('.gantt-row')) setTimeout(() => void pushLocal(), 300); }, true);
     document.querySelector('#taskForm')?.addEventListener('submit', () => { if (isOwner) setTimeout(() => void pushLocal(), 900); }, true);
     window.addEventListener('planroom:features-updated', () => {
+      pendingFeatureSync = true;
       if (!isOwner) return;
       localDirty = true;
       clearTimeout(setupOwnerSyncListeners.timer);
@@ -246,7 +248,14 @@
   async function init() {
     installStaticApiStubs(); addSharedStyles(); addStatusAndAuth(); addGuestNote(); addCommentsPanel(); observeModal(); setupOwnerSyncListeners();
     if (!configured) { setStatus('Нужна настройка общей базы', 'error'); return; }
-    await initAuth(); await pullRemote({ seedIfEmpty: true });
+    await initAuth();
+    if (isOwner && pendingFeatureSync) localDirty = true;
+    await pullRemote({ seedIfEmpty: true });
+    if (isOwner && pendingFeatureSync) {
+      pendingFeatureSync = false;
+      clearTimeout(setupOwnerSyncListeners.timer);
+      setupOwnerSyncListeners.timer = setTimeout(() => void pushLocal(), 500);
+    }
     const grid = document.querySelector('#ganttGrid'); if (grid) new MutationObserver(() => applyPermissions()).observe(grid, { childList: true });
     pollTimer = window.setInterval(() => void poll(), pollMs); window.addEventListener('beforeunload', () => window.clearInterval(pollTimer), { once: true });
   }
