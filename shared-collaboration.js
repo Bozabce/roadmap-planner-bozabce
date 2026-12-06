@@ -98,6 +98,27 @@
   function localRows() { return readLocalFeatures().map((payload, position) => ({ id: String(payload.id), payload, position })); }
   function sameFeatures(left, right) { return JSON.stringify(left) === JSON.stringify(right); }
   function remoteSignature(features) { return JSON.stringify(features || []); }
+  function designerSectionHasContent(value) {
+    const html = String(value || '');
+    const marker = '4. Описание для дизайнера';
+    const start = html.indexOf(marker);
+    if (start < 0) return false;
+    const section = html.slice(start + marker.length).split(/<h2\b/i)[0];
+    return /<(?:p|ul|ol|table|h[1-6])\b[^>]*>(?!\s*<\/)/i.test(section) && !/^\s*(?:<p>\s*<\/p>\s*)+$/i.test(section);
+  }
+  function enrichRemoteFeatures(remote, local) {
+    const localById = new Map((local || []).map((feature) => [String(feature?.id), feature]));
+    let changed = false;
+    const enriched = (remote || []).map((payload) => {
+      const seed = localById.get(String(payload?.id));
+      if (!seed) return payload;
+      const next = { ...payload };
+      if (!next.figmaUrl && seed.figmaUrl) { next.figmaUrl = seed.figmaUrl; changed = true; }
+      if (!designerSectionHasContent(next.descriptionHtml) && designerSectionHasContent(seed.descriptionHtml)) { next.descriptionHtml = seed.descriptionHtml; changed = true; }
+      return next;
+    });
+    return { features: enriched, changed };
+  }
 
   function applyRemoteFeatures(remote) {
     writeLocalFeatures(remote);
@@ -147,9 +168,9 @@
   async function pullRemote({ seedIfEmpty = true } = {}) {
     if (!configured) { setStatus('Нужна настройка общей базы', 'error'); return; }
     try {
-      const remote = await readRemoteSnapshot(); const local = readLocalFeatures(); const signature = remoteSignature(remote);
+      const remote = await readRemoteSnapshot(); const local = readLocalFeatures(); const { features: enrichedRemote, changed: enriched } = enrichRemoteFeatures(remote, local); const signature = remoteSignature(enrichedRemote);
       if (!remote.length && seedIfEmpty && local.length && isOwner) { await pushLocal({ quiet: true }); lastRemoteSignature = signature; setStatus('Общие данные инициализированы'); return; }
-      if (signature !== lastRemoteSignature && !localDirty && !sameFeatures(local, remote)) { applyRemoteFeatures(remote); setStatus('Получены изменения коллег'); }
+      if (signature !== lastRemoteSignature && !localDirty && !sameFeatures(local, enrichedRemote)) { applyRemoteFeatures(enrichedRemote); if (isOwner && enriched) { localDirty = true; setTimeout(() => void pushLocal({ quiet: true }), 0); } setStatus('Получены изменения коллег'); }
       lastRemoteSignature = signature;
       setStatus(isOwner ? 'Общий режим · вы владелец' : 'Общий режим · доступ коллеги');
     } catch (error) { setStatus(`Общая база недоступна: ${error.message}`, 'error'); }
@@ -243,7 +264,7 @@
       setupOwnerSyncListeners.timer = setTimeout(() => void pushLocal(), 500);
     });
   }
-  async function poll() { if (document.visibilityState === 'hidden' || localDirty || syncInFlight) return; try { const remote = await readRemoteSnapshot(); const local = readLocalFeatures(); const signature = remoteSignature(remote); if (signature !== lastRemoteSignature && !sameFeatures(local, remote)) { applyRemoteFeatures(remote); setStatus('Получены изменения коллег'); } lastRemoteSignature = signature; } catch (error) { setStatus(`Ошибка обновления: ${error.message}`, 'error'); } }
+  async function poll() { if (document.visibilityState === 'hidden' || localDirty || syncInFlight) return; try { const remote = await readRemoteSnapshot(); const local = readLocalFeatures(); const { features: enrichedRemote } = enrichRemoteFeatures(remote, local); const signature = remoteSignature(enrichedRemote); if (signature !== lastRemoteSignature && !sameFeatures(local, enrichedRemote)) { applyRemoteFeatures(enrichedRemote); setStatus('Получены изменения коллег'); } lastRemoteSignature = signature; } catch (error) { setStatus(`Ошибка обновления: ${error.message}`, 'error'); } }
 
   async function init() {
     installStaticApiStubs(); addSharedStyles(); addStatusAndAuth(); addGuestNote(); addCommentsPanel(); observeModal(); setupOwnerSyncListeners();

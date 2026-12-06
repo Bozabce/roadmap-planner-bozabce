@@ -104,7 +104,7 @@ function sanitizeStorageHtml(value) {
     .replace(/\son\w+=(?:"[^"]*"|'[^']*')/gi, '')
     .replace(/\s(?:style|class|id|data-[\w-]+)=(?:"[^"]*"|'[^']*')/gi, '')
     .replace(/\s(?:href|src)=(?:"|')\s*javascript:[^"']*(?:"|')/gi, '')
-    .replace(/<(?!\/?(?:p|br|strong|b|em|i|u|s|ul|ol|li|a|img|table|thead|tbody|tr|th|td|blockquote|code|pre)\b)[^>]*>/gi, '');
+    .replace(/<(?!\/?(?:p|br|strong|b|em|i|u|s|h[1-6]|ul|ol|li|a|img|table|thead|tbody|tr|th|td|blockquote|code|pre)\b)[^>]*>/gi, '');
 }
 
 function htmlBlocks(value) {
