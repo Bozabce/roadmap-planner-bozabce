@@ -421,6 +421,7 @@ function renderStatusSelect(feature) { const options = ['idea', 'research', 'est
 function renderFeature(feature) { const confluence = feature.confluence && !String(feature.confluence).includes('pageId=1274743602') ? feature.confluence : ''; const abLink = feature.abLink && !String(feature.abLink).includes('pageId=1274743602') ? feature.abLink : ''; return '<div class="gantt-row" draggable="true" data-id="' + feature.id + '"><div class="feature-cell"><span class="drag-grip" aria-label="Перетащить">⠿</span><div class="feature-copy"><div class="feature-title">' + (confluence ? '<a href="' + confluence + '" target="_blank" rel="noopener">' + feature.title + '</a>' : feature.title) + '</div><div class="feature-sub">' + renderTags(feature) + '</div>' + (feature.abTestName && abLink ? '<a class="ab-link" href="' + abLink + '" target="_blank" rel="noopener">' + feature.abTestName + '</a>' : feature.abTestName ? '<span class="ab-link">' + feature.abTestName + '</span>' : '') + '</div></div><div class="status-cell">' + renderStatusSelect(feature) + '</div><div class="estimate-cell">' + renderEstimateBlock('', tableEstimateValues(feature), 'groomed') + '</div><div class="jira-cell">' + renderJira(feature) + '</div>' + SPRINTS.map((sprint) => renderSprintCell(feature, sprint)).join('') + '</div>'; }
 function renderGrid() { const features = visibleFeatures(); const content = features.length ? features.map(renderFeature).join('') : '<div class="empty-state"><strong>Ничего не нашли</strong>Попробуй изменить фильтр или добавить новую задачу.</div>'; document.querySelector('#ganttGrid').className = `gantt-grid ${state.showFact ? 'fact-mode' : ''}`; document.querySelector('#ganttGrid').innerHTML = renderHeader() + content; attachHandlers(); }
 function render() { renderGrid(); }
+window.applySharedFeatures = (features) => { state.features = (features || []).map(normalizeFeature); state.features.forEach(refreshResearchBrief); persist(); render(); };
 function showToast(message) { const toast = document.querySelector('#toast'); toast.textContent = message; toast.classList.add('is-visible'); clearTimeout(showToast.timer); showToast.timer = setTimeout(() => toast.classList.remove('is-visible'), 2800); }
 function fillEstimateSelect(id, value) { document.querySelector(`#${id}`).innerHTML = ESTIMATE_OPTIONS.map((option) => `<option value="${option}" ${Number(value) === option ? 'selected' : ''}>${option ? formatNumber(option) : '—'}</option>`).join(''); }
 function normalizeAbTestName(value) { return String(value || '').trim().toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, ''); }
@@ -753,6 +754,6 @@ setInterval(() => void hydrateExternalSync(), 7 * 24 * 60 * 60 * 1000);
       pollMs: 10000,
     };
   </script>
-  <script src="../shared-collaboration.js?v=owner-auth-v2"></script>
+  <script src="../shared-collaboration.js?v=owner-auth-v3"></script>
   </body>
 </html>
