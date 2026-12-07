@@ -249,7 +249,7 @@
     // Keep the callback deterministic. GitHub Pages has multiple public entry
     // points and a stale cached page must never send Supabase back to the root
     // domain, which is not the project site.
-    try { await authRequest('/otp', { method: 'POST', body: JSON.stringify({ email, create_user: true, redirect_to: AUTH_CALLBACK_URL }) }); setAuthCooldown(60); setStatus('Проверьте почту для входа владельца', 'busy'); }
+    try { await authRequest(`/otp?redirect_to=${encodeURIComponent(AUTH_CALLBACK_URL)}`, { method: 'POST', body: JSON.stringify({ email, create_user: true }) }); setAuthCooldown(60); setStatus('Проверьте почту для входа владельца', 'busy'); }
     catch (error) {
       const retryAfter = Number(String(error.message || '').match(/after\s+(\d+)\s+seconds?/i)?.[1] || 0);
       if (retryAfter) { setAuthCooldown(retryAfter); setStatus(`Письмо уже отправлено. Повторите через ${retryAfter} сек.`, 'busy'); }
@@ -337,3 +337,4 @@
   }
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init, { once: true }); else void init();
 })();
+
