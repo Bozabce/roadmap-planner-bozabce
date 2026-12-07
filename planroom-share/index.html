@@ -732,8 +732,11 @@ const legacySyncFeature = syncFeature;
 syncFeature = async function syncFeatureWithDescription(feature) {
   const result = await legacySyncFeature(feature);
   const descriptionHtml = result?.descriptionHtml || result?.feature?.descriptionHtml;
-  if (descriptionHtml) {
-    feature.descriptionHtml = descriptionHtml;
+  const resultFeature = result?.feature || result || {};
+  const hasFigmaUrl = Object.prototype.hasOwnProperty.call(resultFeature, 'figmaUrl');
+  if (descriptionHtml || hasFigmaUrl) {
+    if (descriptionHtml) feature.descriptionHtml = descriptionHtml;
+    if (hasFigmaUrl) feature.figmaUrl = String(resultFeature.figmaUrl || '');
     persist();
     render();
   }
@@ -750,6 +753,7 @@ hydrateExternalSync = async function hydrateConfluenceAndJira() {
       confluence: feature.confluence,
       descriptionHtml: feature.descriptionHtml,
       jiraKey: feature.jiraKey,
+      figmaUrl: feature.figmaUrl,
     }));
     if (features.length) {
       const response = await fetch('/api/refresh-confluence', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ features }) });
@@ -757,8 +761,10 @@ hydrateExternalSync = async function hydrateConfluenceAndJira() {
       if (!response.ok || !result.ok) throw new Error(result.error || 'Не удалось обновить описания из Confluence');
       (result.updates || []).forEach((update) => {
         const feature = state.features.find((item) => item.id === update.id);
-        if (!feature || !update.descriptionHtml) return;
-        Object.assign(feature, { descriptionHtml: update.descriptionHtml, confluence: update.confluenceUrl || feature.confluence, jiraKey: update.epicKey || feature.jiraKey, sync: { ...(feature.sync || {}), confluenceCheckedAt: result.refreshedAt } });
+        if (!feature) return;
+        const hasFigmaUpdate = Object.prototype.hasOwnProperty.call(update, 'figmaUrl');
+        if (!update.descriptionHtml && !hasFigmaUpdate) return;
+        Object.assign(feature, { descriptionHtml: update.descriptionHtml || feature.descriptionHtml, figmaUrl: hasFigmaUpdate ? String(update.figmaUrl || '') : feature.figmaUrl, confluence: update.confluenceUrl || feature.confluence, jiraKey: update.epicKey || feature.jiraKey, sync: { ...(feature.sync || {}), confluenceCheckedAt: result.refreshedAt } });
         refreshResearchBrief(feature);
         changed = true;
       });
@@ -767,7 +773,7 @@ hydrateExternalSync = async function hydrateConfluenceAndJira() {
     console.warn('Не удалось подтянуть описания из Confluence', error);
   }
   await legacyHydrateExternalSync();
-  if (changed) { persist(); render(); showToast('Описания из Confluence обновлены.'); }
+  if (changed) { persist(); render(); window.dispatchEvent(new CustomEvent('planroom:features-updated')); showToast('Описания и ссылки из Confluence обновлены.'); }
 };
 
 // Проверяем Confluence при открытии и затем не чаще одного раза в неделю, пока планировщик открыт.
