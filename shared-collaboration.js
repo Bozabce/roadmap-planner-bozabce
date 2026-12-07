@@ -22,6 +22,7 @@
   let pollTimer = null;
   let lastRemoteSignature = '';
   let authCooldownTimer = null;
+  let authRefreshTimer = null;
 
   function jsonHeaders(prefer = '', token = '') {
     return { apikey: config.anonKey, Authorization: `Bearer ${token || session?.access_token || config.anonKey}`, 'Content-Type': 'application/json', ...(prefer ? { Prefer: prefer } : {}) };
@@ -176,14 +177,62 @@
     } catch (error) { setStatus(`Общая база недоступна: ${error.message}`, 'error'); }
   }
 
+  function saveSession(nextSession) {
+    if (!nextSession?.access_token) return false;
+    session = {
+      access_token: nextSession.access_token,
+      refresh_token: nextSession.refresh_token || session?.refresh_token || '',
+      token_type: nextSession.token_type || 'bearer',
+      expires_in: Number(nextSession.expires_in || session?.expires_in || 3600),
+      expires_at: Number(nextSession.expires_at || Math.floor(Date.now() / 1000) + Number(nextSession.expires_in || 3600)),
+    };
+    try { localStorage.setItem(SESSION_KEY, JSON.stringify(session)); } catch {}
+    scheduleSessionRefresh();
+    return true;
+  }
+  function scheduleSessionRefresh() {
+    clearTimeout(authRefreshTimer);
+    if (!session?.refresh_token) return;
+    const expiresAt = Number(session.expires_at || 0) * 1000;
+    const delay = expiresAt ? Math.max(60_000, expiresAt - Date.now() - 60_000) : 45 * 60_000;
+    authRefreshTimer = window.setTimeout(async () => {
+      try { await refreshSession(); } catch {} finally { scheduleSessionRefresh(); }
+    }, delay);
+  }
+  async function refreshSession() {
+    if (!session?.refresh_token) return false;
+    const refreshed = await authRequest('/token?grant_type=refresh_token', {
+      method: 'POST',
+      token: config.anonKey,
+      headers: { Authorization: `Bearer ${config.anonKey}` },
+      body: JSON.stringify({ refresh_token: session.refresh_token }),
+    });
+    return saveSession(refreshed);
+  }
   async function checkOwner() {
     if (!session?.access_token) return false;
-    try { user = await authRequest('/user', { headers: { Authorization: `Bearer ${session.access_token}` }, token: session.access_token }); const result = await request('/rpc/planroom_is_admin', { method: 'POST', body: '{}' }); return result === true || result?.planroom_is_admin === true; } catch { return false; }
+    const check = async () => {
+      user = await authRequest('/user', { headers: { Authorization: `Bearer ${session.access_token}` }, token: session.access_token });
+      const result = await request('/rpc/planroom_is_admin', { method: 'POST', body: '{}' });
+      return result === true || result?.planroom_is_admin === true;
+    };
+    try { return await check(); }
+    catch {
+      try { if (await refreshSession()) return await check(); } catch {}
+      return false;
+    }
   }
   async function initAuth() {
     const hash = new URLSearchParams(window.location.hash.replace(/^#/, '')); const accessToken = hash.get('access_token'); const refreshToken = hash.get('refresh_token');
-    if (accessToken) { session = { access_token: accessToken, refresh_token: refreshToken || '' }; localStorage.setItem(SESSION_KEY, JSON.stringify(session)); history.replaceState(null, document.title, `${location.pathname}${location.search}`); }
-    else { try { session = JSON.parse(localStorage.getItem(SESSION_KEY) || 'null'); } catch { session = null; } }
+    const callbackError = hash.get('error_description') || hash.get('error');
+    if (accessToken) {
+      saveSession({ access_token: accessToken, refresh_token: refreshToken || '', token_type: hash.get('token_type') || 'bearer', expires_in: Number(hash.get('expires_in') || 3600), expires_at: Number(hash.get('expires_at') || 0) || undefined });
+      history.replaceState(null, document.title, `${location.pathname}${location.search}`);
+    } else {
+      try { session = JSON.parse(localStorage.getItem(SESSION_KEY) || 'null'); } catch { session = null; }
+      scheduleSessionRefresh();
+      if (callbackError) { history.replaceState(null, document.title, `${location.pathname}${location.search}`); setStatus(`Ошибка входа: ${decodeURIComponent(callbackError)}`, 'error'); }
+    }
     isOwner = await checkOwner();
     const button = document.querySelector('#ownerAuthButton'); const hint = document.querySelector('#ownerAuthHint');
     if (isOwner) { document.body.classList.remove('guest-mode'); button.textContent = `Владелец: ${user?.email || ''}`; hint.textContent = 'Выйти'; button.onclick = signOut; }
