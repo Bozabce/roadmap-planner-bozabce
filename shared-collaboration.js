@@ -242,7 +242,10 @@
   async function sendMagicLink(event) {
     event.preventDefault(); const remaining = authCooldownRemaining(); if (remaining) { setAuthCooldown(remaining); setStatus(`Повторите отправку через ${remaining} сек.`, 'busy'); return; }
     const email = document.querySelector('#ownerEmailInput').value.trim(); if (!email) return; const button = event.currentTarget.querySelector('button'); button.disabled = true;
-    const redirectUrl = config.authRedirectUrl || `${location.origin}${location.pathname}${location.search}`;
+    // Keep the callback deterministic. GitHub Pages has multiple public entry
+    // points and a stale cached page must never send Supabase back to the root
+    // domain, which is not the project site.
+    const redirectUrl = 'https://bozabce.github.io/roadmap-planner-bozabce/planroom-share.html';
     try { await authRequest('/otp', { method: 'POST', body: JSON.stringify({ email, create_user: true, redirect_to: redirectUrl }) }); setAuthCooldown(60); setStatus('Проверьте почту для входа владельца', 'busy'); }
     catch (error) {
       const retryAfter = Number(String(error.message || '').match(/after\s+(\d+)\s+seconds?/i)?.[1] || 0);
