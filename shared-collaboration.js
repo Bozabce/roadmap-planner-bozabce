@@ -75,6 +75,11 @@
     authCooldownTimer = window.setInterval(update, 1000);
   }
   function restoreAuthCooldown() { const remaining = authCooldownRemaining(); if (remaining) setAuthCooldown(remaining); }
+  function clearAuthCooldown() {
+    localStorage.removeItem(AUTH_COOLDOWN_KEY);
+    clearInterval(authCooldownTimer);
+    authCooldownTimer = null;
+  }
 
   function addSharedStyles() {
     if (document.querySelector('#sharedCollaborationStyles')) return;
@@ -239,7 +244,7 @@
     }
     isOwner = await checkOwner();
     const button = document.querySelector('#ownerAuthButton'); const hint = document.querySelector('#ownerAuthHint');
-    if (isOwner) { document.body.classList.remove('guest-mode'); button.textContent = `Владелец: ${user?.email || ''}`; hint.textContent = 'Выйти'; button.onclick = signOut; }
+    if (isOwner) { clearAuthCooldown(); document.body.classList.remove('guest-mode'); button.textContent = `Владелец: ${user?.email || ''}`; hint.textContent = 'Выйти'; button.onclick = signOut; }
     else { document.body.classList.add('guest-mode'); button.textContent = 'Войти владельцу'; hint.textContent = ''; }
     applyPermissions();
   }
@@ -337,4 +342,3 @@
   }
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init, { once: true }); else void init();
 })();
-
