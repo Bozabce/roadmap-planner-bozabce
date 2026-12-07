@@ -165,14 +165,17 @@
   }
   async function deleteSharedFeature(feature) {
     if (!isOwner) throw new Error('Удалять задачи может только владелец планировщика.');
-    const bridgeResponse = await fetch(`${bridgeBase}/api/delete-task`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(feature) });
-    const bridgeText = await bridgeResponse.text(); let bridgeResult = null;
-    try { bridgeResult = bridgeText ? JSON.parse(bridgeText) : null; } catch { bridgeResult = null; }
-    if (!bridgeResponse.ok || !bridgeResult?.ok) throw new Error(bridgeResult?.error || 'Защищённый bridge удаления недоступен. Убедитесь, что локальный планировщик запущен.');
+    let bridgeResult = null;
+    try {
+      const bridgeResponse = await fetch(`${bridgeBase}/api/delete-task`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(feature) });
+      const bridgeText = await bridgeResponse.text();
+      try { bridgeResult = bridgeText ? JSON.parse(bridgeText) : null; } catch { bridgeResult = null; }
+      if (!bridgeResponse.ok || !bridgeResult?.ok) bridgeResult = null;
+    } catch {}
     await request(`/${tasksTable}?id=eq.${encodeURIComponent(feature.id)}`, { method: 'DELETE', headers: { Prefer: 'return=minimal' } });
     writeLocalFeatures(readLocalFeatures().filter((item) => String(item.id) !== String(feature.id)));
     lastRemoteSignature = '';
-    return bridgeResult.deletion || {};
+    return { externalCleanup: Boolean(bridgeResult), deletion: bridgeResult?.deletion || null };
   }
   window.planroomDeleteSharedFeature = deleteSharedFeature;
   async function pullRemote({ seedIfEmpty = true } = {}) {
@@ -288,7 +291,7 @@
 
   function applyPermissions() {
     const form = document.querySelector('#taskForm'); if (!form) return;
-    document.querySelectorAll('[data-plan],[data-phase],[data-status]').forEach((element) => { element.disabled = !isOwner; element.dataset.guestDisabled = String(!isOwner); });
+    document.querySelectorAll('[data-plan],[data-phase],[data-status],[data-primary]').forEach((element) => { element.disabled = !isOwner; element.dataset.guestDisabled = String(!isOwner); });
     document.querySelectorAll('.gantt-row').forEach((row) => { row.draggable = isOwner; });
     const deleteButton = document.querySelector('#deleteTaskButton');
     if (deleteButton) deleteButton.hidden = !isOwner || !document.querySelector('#editingId')?.value;
@@ -313,7 +316,7 @@
     const nativeFetch = window.fetch.bind(window); window.fetch = async (input, options = {}) => { const url = typeof input === 'string' ? input : input?.url || ''; if (!url.startsWith('/api/')) return nativeFetch(input, options); let body = {}; try { body = options.body ? JSON.parse(options.body) : {}; } catch {} if (url === '/api/sync' && options.method === 'POST') return new Response(JSON.stringify({ ok: true, sync: { feature: body, status: 'synced' } }), { status: 200, headers: { 'Content-Type': 'application/json' } }); if (url === '/api/refresh-confluence' || url === '/api/sync-order') return new Response(JSON.stringify({ ok: true, updates: [], items: [], applied: false }), { status: 200, headers: { 'Content-Type': 'application/json' } }); return new Response(JSON.stringify({ ok: true, sync: null }), { status: 200, headers: { 'Content-Type': 'application/json' } }); };
   }
   function setupOwnerSyncListeners() {
-    document.addEventListener('change', (event) => { if (isOwner && event.target.matches('[data-plan], [data-phase], [data-status]')) { localDirty = true; clearTimeout(setupOwnerSyncListeners.timer); setupOwnerSyncListeners.timer = setTimeout(() => void pushLocal(), 500); } }, true);
+    document.addEventListener('change', (event) => { if (isOwner && event.target.matches('[data-plan], [data-phase], [data-status], [data-primary]')) { localDirty = true; clearTimeout(setupOwnerSyncListeners.timer); setupOwnerSyncListeners.timer = setTimeout(() => void pushLocal(), 500); } }, true);
     document.addEventListener('drop', (event) => { if (isOwner && event.target.closest?.('.gantt-row')) setTimeout(() => void pushLocal(), 300); }, true);
     document.querySelector('#taskForm')?.addEventListener('submit', () => { if (isOwner) setTimeout(() => void pushLocal(), 900); }, true);
     window.addEventListener('planroom:features-updated', () => {
