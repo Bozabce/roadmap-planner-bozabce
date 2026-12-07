@@ -340,7 +340,7 @@
       clearTimeout(setupOwnerSyncListeners.timer);
       setupOwnerSyncListeners.timer = setTimeout(() => void pushLocal(), 500);
     }
-    const grid = document.querySelector('#ganttGrid'); if (grid) new MutationObserver(() => applyPermissions()).observe(grid, { childList: true });
+    const grid = document.querySelector('#ganttGrid'); if (grid) new MutationObserver(() => applyPermissions()).observe(grid, { childList: true }); applyPermissions();
     pollTimer = window.setInterval(() => void poll(), pollMs); window.addEventListener('beforeunload', () => window.clearInterval(pollTimer), { once: true });
   }
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init, { once: true }); else void init();
