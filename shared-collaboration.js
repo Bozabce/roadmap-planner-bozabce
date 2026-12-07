@@ -5,6 +5,10 @@
   const STORAGE_KEY = 'planroom-features-v3';
   const SESSION_KEY = 'planroom-owner-session-v1';
   const AUTH_COOLDOWN_KEY = 'planroom-owner-auth-cooldown-until-v1';
+  // GitHub Pages has a project path. Keep the auth callback independent from
+  // the current document URL so a stale page can never send Supabase to the
+  // account root (https://bozabce.github.io/), which is not this site.
+  const AUTH_CALLBACK_URL = 'https://bozabce.github.io/roadmap-planner-bozabce/planroom-share.html';
   const configured = Boolean(config.supabaseUrl && config.anonKey && !String(config.supabaseUrl).includes('YOUR_PROJECT_REF'));
   const apiBase = configured ? `${String(config.supabaseUrl).replace(/\/$/, '')}/rest/v1` : '';
   const authBase = configured ? `${String(config.supabaseUrl).replace(/\/$/, '')}/auth/v1` : '';
@@ -245,8 +249,7 @@
     // Keep the callback deterministic. GitHub Pages has multiple public entry
     // points and a stale cached page must never send Supabase back to the root
     // domain, which is not the project site.
-    const redirectUrl = 'https://bozabce.github.io/roadmap-planner-bozabce/planroom-share.html';
-    try { await authRequest('/otp', { method: 'POST', body: JSON.stringify({ email, create_user: true, redirect_to: redirectUrl }) }); setAuthCooldown(60); setStatus('Проверьте почту для входа владельца', 'busy'); }
+    try { await authRequest('/otp', { method: 'POST', body: JSON.stringify({ email, create_user: true, redirect_to: AUTH_CALLBACK_URL }) }); setAuthCooldown(60); setStatus('Проверьте почту для входа владельца', 'busy'); }
     catch (error) {
       const retryAfter = Number(String(error.message || '').match(/after\s+(\d+)\s+seconds?/i)?.[1] || 0);
       if (retryAfter) { setAuthCooldown(retryAfter); setStatus(`Письмо уже отправлено. Повторите через ${retryAfter} сек.`, 'busy'); }
