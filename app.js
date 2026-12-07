@@ -522,6 +522,7 @@ syncFeature = async function syncFeatureWithDescription(feature) {
     if (hasFigmaUrl) feature.figmaUrl = String(resultFeature.figmaUrl || '');
     persist();
     render();
+    window.dispatchEvent(new CustomEvent('planroom:features-updated'));
   }
   return result;
 };
