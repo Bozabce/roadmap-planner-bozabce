@@ -121,3 +121,6 @@ body{font-size:14px}
 .page-sticky-row.capacity-row>.capacity-label{position:relative;left:auto}
 .page-sticky-row.gantt-header>.header-cell:nth-child(n+5),
 .page-sticky-row.capacity-row>.capacity-cell{transform:translateX(var(--page-sticky-scroll-left, 0px))}
+
+.plan-select.has-research{background:#fff7dd;border-color:#ecd997;color:#87671f}
+.fact-mode .plan-select.has-research{background:#f2ead0;border-color:#e3d7ac;color:#8b732e}

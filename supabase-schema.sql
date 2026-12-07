@@ -93,6 +93,9 @@ create index if not exists planroom_comments_task_created_idx
 create index if not exists planroom_guest_estimates_updated_idx
   on public.planroom_guest_estimates (updated_at desc);
 
+grant select, insert, update on table public.planroom_guest_estimates to anon, authenticated;
+grant select, insert on table public.planroom_comments to anon, authenticated;
+
 create or replace function public.touch_planroom_task()
 returns trigger
 language plpgsql

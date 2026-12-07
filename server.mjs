@@ -18,6 +18,14 @@ const CONFIG = {
   jiraUser: process.env.PLANROOM_JIRA_USER || '',
 };
 
+const PLANNER_SPRINT_RANGES = {
+  's-2': ['2026-11-16', '2026-11-29'], 's-1': ['2026-11-30', '2026-12-13'], s0: ['2026-12-14', '2026-12-27'],
+  s1: ['2027-01-12', '2027-01-25'], s2: ['2027-01-26', '2027-02-08'], s3: ['2027-02-09', '2027-02-22'],
+  s4: ['2027-02-23', '2027-03-08'], s5: ['2027-03-09', '2027-03-22'], s6: ['2027-03-23', '2027-04-05'],
+  s7: ['2027-04-06', '2027-04-19'], s8: ['2027-04-20', '2027-05-03'], s9: ['2027-05-04', '2027-05-17'],
+  s10: ['2027-05-18', '2027-05-31'], s11: ['2027-06-01', '2027-06-14'], s12: ['2027-06-15', '2027-06-28'], s13: ['2027-06-29', '2027-07-01'],
+};
+
 const json = (value) => JSON.stringify(value, null, 2);
 const send = (res, status, body) => {
   res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', 'Access-Control-Allow-Origin': '*' });
@@ -167,10 +175,23 @@ function extractDescriptionSections(value) {
 function htmlUrls(value) {
   const source = decodeHtml(String(value || ''));
   const urls = [
-    ...[...source.matchAll(/(?:href|src|data-href|data-url|data-link|ri:value)\s*=\s*["']([^"']+)["']/giu)].map((item) => item[1]),
+    ...[...source.matchAll(/(?:href|src|data-href|data-url|data-link|ri:value|ac:href)\s*=\s*["']([^"']+)["']/giu)].map((item) => item[1]),
     ...(source.match(/https?:\/\/[^\s<>"']+/giu) || []),
   ];
   return [...new Set(urls.map((url) => String(url).replace(/[),.;]+$/, '').trim()).filter((url) => /^https?:\/\//i.test(url)))];
+}
+
+function headerFieldUrls(value, targetLabel) {
+  const source = decodeHtml(String(value || ''));
+  const fieldPattern = /(?:Релиз|Эпик|Макеты|AB\s*[-–—]?\s*тесты|A\s*\/\s*B\s*[-–—]?\s*тесты|Результаты)\s*:?(?=\s|<|$)/giu;
+  const markers = [...source.matchAll(fieldPattern)];
+  const normalizeLabel = (label) => String(label || '').toLowerCase().replace(/\s+/g, ' ').replace(/\s*:/g, '').trim();
+  const target = normalizeLabel(targetLabel);
+  const marker = markers.find((item) => normalizeLabel(item[0]) === target);
+  if (!marker) return [];
+  const start = marker.index + marker[0].length;
+  const next = markers.find((item) => item.index > marker.index);
+  return htmlUrls(source.slice(start, next ? next.index : source.length));
 }
 
 function technicalHeaderLabel(value) {
@@ -203,7 +224,8 @@ function extractConfluenceHeader(value) {
     }
   });
   const layouts = fields['макеты'] || { text: '', links: [] };
-  const figmaUrl = [...new Set(layouts.links)].find((url) => /(?:^|[/:.])figma\.com(?:[/:?]|$)/i.test(url)) || '';
+  const layoutLinks = [...new Set([...layouts.links, ...headerFieldUrls(value, 'макеты')])];
+  const figmaUrl = layoutLinks.find((url) => /(?:^|[/:.])figma\.com(?:[/:?]|$)/i.test(url)) || '';
   return { fields, figmaUrl };
 }
 
@@ -445,6 +467,68 @@ async function jiraSearchEpicChildren(epicKey) {
   return (result.issues || []).map((issue) => issue.key).filter(Boolean);
 }
 
+function researchRoleFromSummary(summary) {
+  const match = String(summary || '').match(/^\s*[\[(]?\s*(front|back|qa|quality\s+assurance)\s*(?:research|reserch|ресерч|исследован(?:ие|ия|ий)?)\b/iu);
+  if (!match) return '';
+  return match[1].toLowerCase().startsWith('quality') ? 'qa' : match[1].toLowerCase();
+}
+
+function numericStoryPoints(value) {
+  if (value === null || value === undefined) return 0;
+  if (typeof value === 'number') return Number(value) || 0;
+  if (typeof value === 'object') return Number(value.value ?? value.storyPoints ?? value.points ?? 0) || 0;
+  const match = String(value).match(/-?\d+(?:[.,]\d+)?/);
+  return match ? Number(match[0].replace(',', '.')) : 0;
+}
+
+function sprintDate(value, key) {
+  const source = typeof value === 'object' ? value : {};
+  const raw = String(source[key] || value || '');
+  const match = raw.match(/\d{4}-\d{2}-\d{2}/);
+  return match?.[0] || '';
+}
+
+function sprintIdFromJiraValue(value) {
+  const values = Array.isArray(value) ? value : [value];
+  for (const item of values) {
+    const source = typeof item === 'object' ? item : {};
+    const explicitId = String(source.plannerSprintId || source.plannerSprint || '').trim();
+    if (PLANNER_SPRINT_RANGES[explicitId]) return explicitId;
+    const start = sprintDate(item, 'startDate');
+    const end = sprintDate(item, 'endDate');
+    if (start || end) {
+      const found = Object.entries(PLANNER_SPRINT_RANGES).find(([, [rangeStart, rangeEnd]]) => (!start || start <= rangeEnd) && (!end || end >= rangeStart));
+      if (found) return found[0];
+    }
+    const text = String(source.name || item || '').toLowerCase();
+    const idMatch = text.match(/(?:^|\s|[-_])s(?:print)?[-_ ]?(\d{1,2})(?:\s|$)/i);
+    if (idMatch) {
+      const candidate = `s${Number(idMatch[1])}`;
+      if (PLANNER_SPRINT_RANGES[candidate]) return candidate;
+    }
+  }
+  return '';
+}
+
+async function jiraSearchEpicResearchTasks(epicKey) {
+  if (!epicKey) return [];
+  const fields = await jiraFields();
+  const storyPointsField = Object.entries(fields).find(([name]) => /story\s*points?|story\s*point\s*estimate/i.test(name))?.[1];
+  const sprintField = Object.entries(fields).find(([name]) => /^sprint$/i.test(name))?.[1];
+  const requestedFields = ['summary', 'issuetype', 'parent', storyPointsField, sprintField].filter(Boolean).join(',');
+  const jql = `("Epic Link" = ${epicKey} OR parent = ${epicKey})`;
+  const result = await apiRequest(`${CONFIG.jiraBase}/rest/api/2/search?jql=${encodeURIComponent(jql)}&fields=${encodeURIComponent(requestedFields)}&maxResults=1000`, { headers: authHeaders(CONFIG.jiraToken, CONFIG.jiraUser) });
+  return (result.issues || []).flatMap((issue) => {
+    const summary = String(issue.fields?.summary || '');
+    const researchRole = researchRoleFromSummary(summary);
+    if (!researchRole) return [];
+    const storyPoints = numericStoryPoints(storyPointsField ? issue.fields?.[storyPointsField] : 0);
+    const sprintId = sprintIdFromJiraValue(sprintField ? issue.fields?.[sprintField] : '');
+    const plan = sprintId ? { [sprintId]: { back: 0, front: 0, qa: 0, [researchRole]: storyPoints } } : {};
+    return [{ id: `jira-${issue.key}`, jiraKey: issue.key, title: summary, researchRole, parentEpicKey: epicKey, jiraPoints: { back: 0, front: 0, qa: 0, [researchRole]: storyPoints }, estimates: { primary: { back: 0, front: 0, qa: 0 }, groomed: { back: 0, front: 0, qa: 0 } }, plan }];
+  });
+}
+
 async function jiraDeleteIssue(issueKey) {
   if (!issueKey) return { key: issueKey, deleted: false };
   try {
@@ -528,6 +612,7 @@ async function syncFeature(feature) {
     if (!currentPage?.hasContent) await updateConfluence(page.id, effectiveFeature, jira.epicUrl);
     await ensureJiraConfluenceLink(record.epicKey, effectiveFeature, record.confluenceUrl);
     record.jiraConfluenceLinkAdded = true;
+    try { record.researchTasks = await jiraSearchEpicResearchTasks(record.epicKey); } catch (error) { record.researchTasks = record.researchTasks || []; record.researchTasksError = error.message; }
     record.feature = { ...effectiveFeature, confluence: record.confluenceUrl, jiraKey: record.epicKey, figmaUrl: effectiveFeature.figmaUrl || '' };
     record.descriptionHtml = effectiveFeature.descriptionHtml || '';
     record.status = 'synced'; record.error = ''; record.updatedAt = new Date().toISOString();
@@ -577,9 +662,12 @@ async function refreshConfluenceRecords(features = [], { dryRun = false } = {}) 
           record.jiraConfluenceLinkError = error.message;
         }
       }
+      if (record.epicKey && !dryRun) {
+        try { record.researchTasks = await jiraSearchEpicResearchTasks(record.epicKey); record.researchTasksError = ''; } catch (error) { record.researchTasks = record.researchTasks || []; record.researchTasksError = error.message; }
+      }
       record.confluenceCheckedAt = new Date().toISOString();
       if (!dryRun) store[record.id] = record;
-      updates.push({ id: record.id, descriptionHtml: record.descriptionHtml || '', figmaUrl: record.figmaUrl || '', confluenceUrl: record.confluenceUrl, epicKey: record.epicKey || '' });
+      updates.push({ id: record.id, descriptionHtml: record.descriptionHtml || '', figmaUrl: record.figmaUrl || '', confluenceUrl: record.confluenceUrl, epicKey: record.epicKey || '', researchTasks: record.researchTasks || [] });
     } catch (error) {
       errors.push({ id: record.id || feature.id, error: error.message });
     }
