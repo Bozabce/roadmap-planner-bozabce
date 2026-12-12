@@ -344,6 +344,7 @@
     await initAuth();
     if (isOwner && pendingFeatureSync) localDirty = true;
     await pullRemote({ seedIfEmpty: true });
+    window.dispatchEvent(new CustomEvent('planroom:owner-ready', { detail: { isOwner } }));
     if (isOwner && typeof window.planroomRetryLocalSync === 'function') {
       await window.planroomRetryLocalSync();
     }
