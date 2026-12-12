@@ -574,7 +574,7 @@ async function deleteTask(feature = {}) {
 async function syncFeature(feature) {
   const store = await readStore();
   const existing = store[feature.id] || { id: feature.id, status: 'pending', attempts: 0 };
-  if (existing.status === 'synced') {
+  if (existing.status === 'synced' && existing.epicKey && existing.confluenceUrl) {
     if (existing.epicKey && existing.confluenceUrl && !existing.jiraConfluenceLinkAdded) {
       try {
         await ensureJiraConfluenceLink(existing.epicKey, existing.feature || feature, existing.confluenceUrl);

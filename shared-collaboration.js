@@ -246,6 +246,7 @@
       if (callbackError) { history.replaceState(null, document.title, `${location.pathname}${location.search}`); setStatus(`Ошибка входа: ${decodeURIComponent(callbackError)}`, 'error'); }
     }
     isOwner = await checkOwner();
+    window.planroomIsOwner = isOwner;
     const button = document.querySelector('#ownerAuthButton'); const hint = document.querySelector('#ownerAuthHint');
     if (isOwner) { clearAuthCooldown(); document.body.classList.remove('guest-mode'); button.textContent = `Владелец: ${user?.email || ''}`; hint.textContent = 'Выйти'; button.onclick = signOut; }
     else { document.body.classList.add('guest-mode'); button.textContent = 'Войти владельцу'; hint.textContent = ''; }
@@ -313,7 +314,15 @@
   }
 
   function installStaticApiStubs() {
-    const nativeFetch = window.fetch.bind(window); window.fetch = async (input, options = {}) => { const url = typeof input === 'string' ? input : input?.url || ''; if (!url.startsWith('/api/')) return nativeFetch(input, options); let body = {}; try { body = options.body ? JSON.parse(options.body) : {}; } catch {} if (url === '/api/sync' && options.method === 'POST') return new Response(JSON.stringify({ ok: true, sync: { feature: body, status: 'synced' } }), { status: 200, headers: { 'Content-Type': 'application/json' } }); if (url === '/api/refresh-confluence' || url === '/api/sync-order') return new Response(JSON.stringify({ ok: true, updates: [], items: [], applied: false }), { status: 200, headers: { 'Content-Type': 'application/json' } }); return new Response(JSON.stringify({ ok: true, sync: null }), { status: 200, headers: { 'Content-Type': 'application/json' } }); };
+    const nativeFetch = window.fetch.bind(window);
+    window.fetch = async (input, options = {}) => {
+      const url = typeof input === 'string' ? input : input?.url || '';
+      if (!url.startsWith('/api/')) return nativeFetch(input, options);
+      if (!isOwner) {
+        return new Response(JSON.stringify({ ok: false, error: 'Интеграции Confluence и Jira доступны только владельцу.' }), { status: 403, headers: { 'Content-Type': 'application/json' } });
+      }
+      return nativeFetch(`${bridgeBase}${url}`, options);
+    };
   }
   function setupOwnerSyncListeners() {
     document.addEventListener('change', (event) => { if (isOwner && event.target.matches('[data-plan], [data-phase], [data-status], [data-primary]')) { localDirty = true; clearTimeout(setupOwnerSyncListeners.timer); setupOwnerSyncListeners.timer = setTimeout(() => void pushLocal(), 500); } }, true);
@@ -335,6 +344,9 @@
     await initAuth();
     if (isOwner && pendingFeatureSync) localDirty = true;
     await pullRemote({ seedIfEmpty: true });
+    if (isOwner && typeof window.planroomRetryLocalSync === 'function') {
+      await window.planroomRetryLocalSync();
+    }
     if (isOwner && pendingFeatureSync) {
       pendingFeatureSync = false;
       clearTimeout(setupOwnerSyncListeners.timer);

@@ -503,13 +503,14 @@ async function deleteFeature() {
     if (button) { button.disabled = false; button.textContent = 'Удалить задачу'; }
   }
 }
+function integrationApiUrl(path) { const bridgeBase = String(window.PLANROOM_SHARED_CONFIG?.bridgeBase || '').replace(/\/$/, ''); return bridgeBase ? `${bridgeBase}${path}` : path; }
 async function syncFeature(feature) {
   feature.syncStatus = 'syncing';
   feature.syncError = '';
   persist();
   render();
   try {
-    const response = await fetch('/api/sync', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(feature) });
+    const response = await fetch(integrationApiUrl('/api/sync'), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(feature) });
     const result = await response.json();
     if (!response.ok || !result.ok) throw new Error(result.error || 'Сервер синхронизации вернул ошибку');
     const sync = result.sync || {};
@@ -552,7 +553,7 @@ async function syncFeatureOrder() {
   if (items.length < 2) return;
   orderSyncInFlight = true;
   try {
-    const response = await fetch('/api/sync-order', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ items }) });
+    const response = await fetch(integrationApiUrl('/api/sync-order'), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ items }) });
     const result = await response.json();
     if (!response.ok || !result.ok) throw new Error(result.error || 'Сервер синхронизации порядка вернул ошибку');
     showToast('Порядок синхронизирован с Jira и Confluence.');
@@ -644,8 +645,9 @@ openModal = function (feature = null) { reorderEstimateFields(); openModalWithRo
 function setupEditor() { document.querySelectorAll('[data-command]').forEach((button) => button.addEventListener('click', () => { document.execCommand(button.dataset.command, false); document.querySelector('#descriptionEditor').focus(); })); document.querySelector('#headingTool').addEventListener('change', (event) => { document.execCommand('formatBlock', false, event.target.value); document.querySelector('#descriptionEditor').focus(); }); document.querySelector('#insertLinkButton').addEventListener('click', () => { const url = prompt('URL ссылки'); if (url) document.execCommand('createLink', false, url); }); document.querySelector('#insertTableButton').addEventListener('click', () => insertAtCursor('<table><tbody><tr><th>Параметр</th><th>Значение</th></tr><tr><td></td><td></td></tr></tbody></table><p><br></p>')); document.querySelector('#insertImageButton').addEventListener('click', () => { const url = prompt('URL картинки'); if (url) insertAtCursor(`<img src="${url}" alt="Изображение" style="max-width:100%">`); }); }
 
 document.querySelector('#addButton').addEventListener('click', () => openModal()); document.querySelector('#closeModal').addEventListener('click', closeModal); document.querySelector('#cancelModal').addEventListener('click', closeModal); document.querySelector('#deleteTaskButton').addEventListener('click', deleteFeature); document.querySelector('#modalBackdrop').addEventListener('click', (event) => { if (event.target.id === 'modalBackdrop') closeModal(); }); document.querySelector('#taskForm').addEventListener('submit', saveFeature); document.querySelector('#epicInput').addEventListener('input', (event) => updateEpicPreview(event.target.value)); document.querySelector('#researchEnabledInput').addEventListener('change', refreshResearchFields); ['titleInput', 'confluenceInput', 'researchGoalInput'].forEach((id) => document.querySelector(`#${id}`).addEventListener('input', refreshResearchFields)); document.querySelector('#searchInput').addEventListener('input', (event) => { state.query = event.target.value; renderGrid(); }); document.querySelector('#trackFilter').addEventListener('change', (event) => { state.track = event.target.value; renderGrid(); }); document.querySelector('#statusFilter').addEventListener('change', (event) => { state.status = event.target.value; renderGrid(); }); document.querySelector('#factToggle').addEventListener('change', (event) => { state.showFact = event.target.checked; render(); showToast(state.showFact ? 'Показан факт. Плановые значения стали серыми.' : 'Показан план.'); }); document.querySelector('#importButton').addEventListener('click', () => { void hydrateExternalSync(); showToast('Запускаю принудительную загрузку оценок из Jira…'); }); document.addEventListener('keydown', (event) => { if (event.key === 'Escape' && !document.querySelector('#modalBackdrop').hidden) closeModal(); }); setupEditor(); render(); void retryLocalSync(); void hydrateExternalSync();
-async function retryLocalSync() { const candidates = state.features.filter((feature) => feature.source === 'local' && ['pending', 'syncing', 'error'].includes(feature.syncStatus)); for (const feature of candidates) { try { await syncFeature(feature); } catch (error) { feature.syncStatus = 'error'; feature.syncError = error.message; } } persist(); render(); }
-async function hydrateExternalSync() { const candidates = state.features.filter((feature) => feature.source === 'local' && feature.id); let changed = false; await Promise.all(candidates.map(async (feature) => { try { const response = await fetch(`/api/sync/${encodeURIComponent(feature.id)}`); const result = await response.json(); const sync = result.sync || {}; const syncedFact = sync.fact || sync.feature?.fact; const hasResearchTasks = Array.isArray(sync.researchTasks); if (!sync.jiraPoints && !syncedFact && !hasResearchTasks) return; const current = state.features.find((item) => item.id === feature.id); if (!current) return; Object.assign(current, { jiraPoints: { ...(current.jiraPoints || {}), ...(sync.jiraPoints || {}) }, fact: syncedFact || current.fact, jiraKey: sync.epicKey || current.jiraKey, confluence: sync.confluenceUrl || current.confluence, researchTasks: hasResearchTasks ? sync.researchTasks : current.researchTasks, sync: { ...(current.sync || {}), ...sync } }); changed = true; } catch (error) { console.warn('Не удалось подтянуть Jira SP и факт', error); } })); if (changed) { persist(); render(); showToast('Jira SP и фактические данные обновлены по задачам Epic.'); } }
+async function retryLocalSync() { const candidates = state.features.filter((feature) => feature.source === 'local' && (['pending', 'syncing', 'error'].includes(feature.syncStatus) || !feature.confluence || !feature.jiraKey)); for (const feature of candidates) { try { await syncFeature(feature); } catch (error) { feature.syncStatus = 'error'; feature.syncError = error.message; } } persist(); render(); }
+window.planroomRetryLocalSync = retryLocalSync;
+async function hydrateExternalSync() { const candidates = state.features.filter((feature) => feature.source === 'local' && feature.id); let changed = false; await Promise.all(candidates.map(async (feature) => { try { const response = await fetch(integrationApiUrl(`/api/sync/${encodeURIComponent(feature.id)}`)); const result = await response.json(); const sync = result.sync || {}; const syncedFact = sync.fact || sync.feature?.fact; const hasResearchTasks = Array.isArray(sync.researchTasks); if (!sync.jiraPoints && !syncedFact && !hasResearchTasks) return; const current = state.features.find((item) => item.id === feature.id); if (!current) return; Object.assign(current, { jiraPoints: { ...(current.jiraPoints || {}), ...(sync.jiraPoints || {}) }, fact: syncedFact || current.fact, jiraKey: sync.epicKey || current.jiraKey, confluence: sync.confluenceUrl || current.confluence, researchTasks: hasResearchTasks ? sync.researchTasks : current.researchTasks, sync: { ...(current.sync || {}), ...sync } }); changed = true; } catch (error) { console.warn('Не удалось подтянуть Jira SP и факт', error); } })); if (changed) { persist(); render(); showToast('Jira SP и фактические данные обновлены по задачам Epic.'); } }
 document.addEventListener('click', (event) => { const button = event.target.closest('[data-sync]'); if (!button) return; const feature = state.features.find((item) => item.id === button.dataset.sync); if (feature) { feature.syncStatus = 'pending'; void syncFeature(feature); } });
 
 // Строка уже переставлена локальным обработчиком выше; после всплытия события
@@ -817,6 +819,6 @@ setInterval(() => void hydrateExternalSync(), 7 * 24 * 60 * 60 * 1000);
       pollMs: 10000,
     };
   </script>
-  <script src="shared-collaboration.js?v=owner-auth-v13"></script>
+  <script src="shared-collaboration.js?v=owner-auth-v14"></script>
   </body>
 </html>
