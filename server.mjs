@@ -223,9 +223,14 @@ function extractConfluenceHeader(value) {
       fields[active].links.push(...htmlUrls(block));
     }
   });
-  const layouts = fields['макеты'] || { text: '', links: [] };
-  const layoutLinks = [...new Set([...layouts.links, ...headerFieldUrls(value, 'макеты')])];
-  const figmaUrl = layoutLinks.find((url) => /(?:^|[/:.])figma\.com(?:[/:?]|$)/i.test(url)) || '';
+  const header = String(value).split(/<h[1-6]\b/i, 1)[0];
+  const canonicalHeader = header.replace(/(?:design|дизайн)(?=\s*:)/giu, 'Макеты');
+  const figmaUrl = headerFieldUrls(canonicalHeader, 'макеты').find((link) => {
+    try {
+      const url = new URL(link);
+      return url.protocol === 'https:' && /(^|\.)figma\.com$/i.test(url.hostname);
+    } catch { return false; }
+  }) || '';
   return { fields, figmaUrl };
 }
 
