@@ -1,3 +1,7 @@
+// Refresh design links after the shared task list and owner permissions are ready.
+window.addEventListener('planroom:owner-ready', ({ detail }) => {
+  if (detail?.isOwner && typeof hydrateExternalSync === 'function') void hydrateExternalSync();
+});
 (() => {
   'use strict';
 
