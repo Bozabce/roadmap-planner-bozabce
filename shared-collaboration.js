@@ -153,7 +153,7 @@ window.addEventListener('planroom:owner-ready', ({ detail }) => {
       const payload = row.payload; const overlay = overlays.get(String(row.id));
       if (!overlay || !payload) return payload;
       return { ...payload, estimates: { ...(payload.estimates || {}), groomed: { ...(payload.estimates?.groomed || {}), back: Number(overlay.back || 0), front: Number(overlay.front || 0), qa: Number(overlay.qa || 0) } } };
-    }).filter((payload) => payload && payload.id);
+    }).filter((payload) => payload && payload.id && !payload.archived);
   }
   async function readRemoteSnapshot() {
     const [rows, guestRows] = await Promise.all([request(`/${tasksTable}?select=id,payload,position,updated_at&order=position.asc,id.asc`), request(`/${guestEstimatesTable}?select=task_id,back,front,qa,updated_at&order=updated_at.desc`)]);

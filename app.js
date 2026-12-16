@@ -45,7 +45,13 @@ const SPRINTS = [
   { id: 's10', date: '18–31 мая 2027', capacity: { back: 2, front: 2, qa: 1.5 } },
   { id: 's11', date: '1–14 июня 2027', capacity: { back: 2, front: 2, qa: 1.5 } },
   { id: 's12', date: '15–28 июня 2027', capacity: { back: 2, front: 2, qa: 1.5 } },
-  { id: 's13', date: '29 июня – 1 июля 2027', capacity: { back: 2, front: 2, qa: 1.5 } },
+  { id: 's13', date: '29 июня – 12 июля 2027', capacity: { back: 2, front: 2, qa: 1.5 } },
+  { id: 's14', date: '13–26 июля 2027', capacity: { back: 2, front: 2, qa: 1.5 } },
+  { id: 's15', date: '27 июля – 9 августа 2027', capacity: { back: 2, front: 2, qa: 1.5 } },
+  { id: 's16', date: '10–23 августа 2027', capacity: { back: 2, front: 2, qa: 1.5 } },
+  { id: 's17', date: '24 августа – 6 сентября 2027', capacity: { back: 2, front: 2, qa: 1.5 } },
+  { id: 's18', date: '7–20 сентября 2027', capacity: { back: 2, front: 2, qa: 1.5 } },
+  { id: 's19', date: '21–30 сентября 2027', capacity: { back: 2, front: 2, qa: 1.5 } },
 ];
 const SPRINT_DATE_RANGES = {
   's-2': ['2026-11-16', '2026-11-29'],
@@ -63,7 +69,13 @@ const SPRINT_DATE_RANGES = {
   s10: ['2027-05-18', '2027-05-31'],
   s11: ['2027-06-01', '2027-06-14'],
   s12: ['2027-06-15', '2027-06-28'],
-  s13: ['2027-06-29', '2027-07-01'],
+  s13: ['2027-06-29', '2027-07-12'],
+  s14: ['2027-07-13', '2027-07-26'],
+  s15: ['2027-07-27', '2027-08-09'],
+  s16: ['2027-08-10', '2027-08-23'],
+  s17: ['2027-08-24', '2027-09-06'],
+  s18: ['2027-09-07', '2027-09-20'],
+  s19: ['2027-09-21', '2027-09-30'],
 };
 SPRINTS.forEach((sprint) => {
   const [startDate, endDate] = SPRINT_DATE_RANGES[sprint.id] || [];

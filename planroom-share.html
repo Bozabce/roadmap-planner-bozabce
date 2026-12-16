@@ -6,12 +6,12 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta name="robots" content="noindex, nofollow, noarchive" />
     <meta name="description" content="Автономный снимок планировщика с текущими данными" />
-    <title>16 ноября 2026 — 1 июля 2027</title>
+    <title>16 ноября 2026 — 30 сентября 2027</title>
   </head>
   <body>
     <main class="main-content">
       <header class="topbar">
-        <div class="period-title"><h1>16 ноября 2026 — 1 июля 2027</h1></div>
+        <div class="period-title"><h1>16 ноября 2026 — 30 сентября 2027</h1></div>
         <div class="topbar-actions"><label class="fact-toggle" for="factToggle"><input id="factToggle" type="checkbox" /><span class="toggle-track"><i></i></span><span>Показывать факт</span></label><button class="secondary-button" type="button" id="importButton">Обновить источники</button><button class="primary-button" type="button" id="addButton"><span>＋</span> Добавить задачу</button></div>
       </header>
 
@@ -55,7 +55,7 @@
     return planroomOriginalFetch(input, init);
   };
 </script><style>@import url('https://fonts.googleapis.com/css2?family=DM+Mono:wght@400;500&family=Manrope:wght@400;500;600;700;800&display=swap');
-:root{--ink:#172226;--muted:#7e8b87;--line:#e4eae5;--paper:#f7f8f4;--card:#fff;--navy:#132d30;--mint:#a7e2c2;--mint-dark:#2a8266;--blue:#b9d6ed;--coral:#ffb3a5;--yellow:#f4dda4;--purple:#c9b9ee;--gray:#e9ede9;--grid-template:330px 104px 150px 118px repeat(16,minmax(105px,1fr))}
+:root{--ink:#172226;--muted:#7e8b87;--line:#e4eae5;--paper:#f7f8f4;--card:#fff;--navy:#132d30;--mint:#a7e2c2;--mint-dark:#2a8266;--blue:#b9d6ed;--coral:#ffb3a5;--yellow:#f4dda4;--purple:#c9b9ee;--gray:#e9ede9;--grid-template:330px 104px 150px 118px repeat(22,minmax(105px,1fr))}
 *{box-sizing:border-box}html,body{min-height:100%}body{margin:0;background:var(--paper);color:var(--ink);font-family:'Manrope',sans-serif;font-size:13px}button,input,select{font:inherit}button{cursor:pointer}a{color:inherit}
 .main-content{padding:30px 36px 48px;overflow:hidden}.topbar{display:flex;justify-content:space-between;align-items:flex-end;gap:24px}.eyebrow{color:var(--muted);font:10px 'DM Mono',monospace;letter-spacing:.14em;text-transform:uppercase}.period-title h1{font-size:34px;letter-spacing:-.07em;line-height:1;margin:9px 0 7px}.period-range{color:#8e9b96;font-size:12px}.topbar-actions{display:flex;align-items:center;gap:10px}.primary-button,.secondary-button{border-radius:9px;padding:10px 14px;font-weight:700;border:1px solid transparent;white-space:nowrap}.primary-button{background:var(--navy);color:#fff;box-shadow:0 5px 14px rgba(19,45,48,.14)}.primary-button:hover{background:#245257;transform:translateY(-1px)}.secondary-button{background:#fff;color:var(--ink);border-color:var(--line)}.secondary-button:hover{background:#f0f4ef}.fact-toggle{display:flex;align-items:center;gap:8px;color:#687671;font-size:11px;white-space:nowrap}.fact-toggle input{position:absolute;opacity:0;pointer-events:none}.toggle-track{width:31px;height:18px;border-radius:20px;background:#c9d3cc;padding:3px;display:flex;align-items:center;transition:.2s}.toggle-track i{display:block;width:12px;height:12px;border-radius:50%;background:#fff;box-shadow:0 1px 3px #8a968f;transition:.2s}.fact-toggle input:checked+.toggle-track{background:var(--mint-dark)}.fact-toggle input:checked+.toggle-track i{transform:translateX(13px)}
 .toolbar{margin-top:37px;border-bottom:1px solid var(--line);padding:0 2px 14px;display:flex;justify-content:space-between;align-items:center;gap:14px}.toolbar-title{display:flex;align-items:center;gap:9px}.toolbar-title strong{font-size:12px}.toolbar-muted{font:10px 'DM Mono',monospace;color:#a1aca7}.live-dot{width:7px;height:7px;border-radius:50%;background:var(--mint-dark);box-shadow:0 0 0 4px #e2f4e8}.toolbar-controls{display:flex;align-items:center;gap:8px}.search-field{display:flex;align-items:center;gap:6px;border:1px solid var(--line);background:#fff;border-radius:7px;padding:0 9px;color:#82908b}.search-field input{width:170px;border:0;outline:0;padding:8px 0;font-size:11px}.compact-select{border:1px solid var(--line);background:#fff;border-radius:7px;padding:8px 10px;font-size:11px;color:#66736f}
@@ -66,7 +66,7 @@
 @media(max-width:1100px){.main-content{padding:24px}.topbar{align-items:flex-start;flex-direction:column}.topbar-actions{width:100%;justify-content:flex-end}.toolbar{align-items:flex-start;flex-direction:column}.toolbar-controls{width:100%}.search-field{flex:1}.search-field input{width:100%}}@media(max-width:700px){.main-content{padding:18px 12px 30px}.period-title h1{font-size:28px}.topbar-actions{justify-content:flex-start;flex-wrap:wrap}.toolbar-controls{flex-wrap:wrap}.compact-select{flex:1}.estimate-columns,.two-columns{grid-template-columns:1fr}.form-field.wide{grid-column:auto}.check-field{padding-top:0}}
 
 /* Планировщик: закреплённая левая часть и более читаемые значения. */
-:root{--grid-template:300px 86px 126px 82px repeat(16,minmax(105px,1fr));--sticky-task:0px;--sticky-status:300px;--sticky-estimate:386px;--sticky-jira:512px}
+:root{--grid-template:300px 86px 126px 82px repeat(22,minmax(105px,1fr));--sticky-task:0px;--sticky-status:300px;--sticky-estimate:386px;--sticky-jira:512px}
 body{font-size:14px}
 .feature-cell,.status-cell,.estimate-cell,.jira-cell{background:#fff}
 .gantt-header>.header-cell:nth-child(1),.gantt-row>.feature-cell{position:sticky;left:var(--sticky-task);z-index:5;background:#fff}
@@ -229,7 +229,13 @@ const SPRINTS = [
   { id: 's10', date: '18–31 мая 2027', capacity: { back: 2, front: 2, qa: 1.5 } },
   { id: 's11', date: '1–14 июня 2027', capacity: { back: 2, front: 2, qa: 1.5 } },
   { id: 's12', date: '15–28 июня 2027', capacity: { back: 2, front: 2, qa: 1.5 } },
-  { id: 's13', date: '29 июня – 1 июля 2027', capacity: { back: 2, front: 2, qa: 1.5 } },
+  { id: 's13', date: '29 июня – 12 июля 2027', capacity: { back: 2, front: 2, qa: 1.5 } },
+  { id: 's14', date: '13–26 июля 2027', capacity: { back: 2, front: 2, qa: 1.5 } },
+  { id: 's15', date: '27 июля – 9 августа 2027', capacity: { back: 2, front: 2, qa: 1.5 } },
+  { id: 's16', date: '10–23 августа 2027', capacity: { back: 2, front: 2, qa: 1.5 } },
+  { id: 's17', date: '24 августа – 6 сентября 2027', capacity: { back: 2, front: 2, qa: 1.5 } },
+  { id: 's18', date: '7–20 сентября 2027', capacity: { back: 2, front: 2, qa: 1.5 } },
+  { id: 's19', date: '21–30 сентября 2027', capacity: { back: 2, front: 2, qa: 1.5 } },
 ];
 const SPRINT_DATE_RANGES = {
   's-2': ['2026-11-16', '2026-11-29'],
@@ -247,7 +253,13 @@ const SPRINT_DATE_RANGES = {
   s10: ['2027-05-18', '2027-05-31'],
   s11: ['2027-06-01', '2027-06-14'],
   s12: ['2027-06-15', '2027-06-28'],
-  s13: ['2027-06-29', '2027-07-01'],
+  s13: ['2027-06-29', '2027-07-12'],
+  s14: ['2027-07-13', '2027-07-26'],
+  s15: ['2027-07-27', '2027-08-09'],
+  s16: ['2027-08-10', '2027-08-23'],
+  s17: ['2027-08-24', '2027-09-06'],
+  s18: ['2027-09-07', '2027-09-20'],
+  s19: ['2027-09-21', '2027-09-30'],
 };
 SPRINTS.forEach((sprint) => {
   const [startDate, endDate] = SPRINT_DATE_RANGES[sprint.id] || [];
@@ -818,6 +830,6 @@ setInterval(() => void hydrateExternalSync(), 7 * 24 * 60 * 60 * 1000);
       pollMs: 10000,
     };
   </script>
-  <script src="shared-collaboration.js?v=owner-auth-v14"></script>
+  <script src="shared-collaboration.js?v=20261216-archive"></script>
   </body>
 </html>
