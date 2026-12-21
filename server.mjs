@@ -451,6 +451,7 @@ function jiraIssueRole(fields) {
 
 async function jiraEpicTotals(epicKey, storyPointsField) {
   const points = { front: 0, back: 0, qa: 0 };
+  const counts = { front: 0, back: 0, qa: 0 };
   const seen = new Set();
   let foundEpic = false;
   let startAt = 0;
@@ -480,12 +481,19 @@ async function jiraEpicTotals(epicKey, storyPointsField) {
       const estimate = fields[storyPointsField];
       if (role && !cancelled && typeof estimate === 'number' && Number.isFinite(estimate) && estimate >= 0) {
         points[role] += estimate;
+        counts[role] += 1;
       }
     }
     startAt += page.issues.length;
   } while (startAt < total);
   if (!foundEpic) throw new Error('Эпик недоступен в Jira');
-  return { epic_key: epicKey, ...points };
+  return {
+    epic_key: epicKey,
+    ...points,
+    front_count: counts.front,
+    back_count: counts.back,
+    qa_count: counts.qa,
+  };
 }
 
 async function refreshJiraTotals(epicKeys) {

@@ -33,6 +33,7 @@ window.addEventListener('planroom:owner-ready', ({ detail }) => {
   let authCooldownTimer = null;
   let authRefreshTimer = null;
   let jiraRefreshInFlight = false;
+  let jiraManualRefresh = false;
   let jiraTotals = new Map();
 
   function jsonHeaders(prefer = '', token = '') {
@@ -166,21 +167,29 @@ window.addEventListener('planroom:owner-ready', ({ detail }) => {
     const [rows, guestRows] = await Promise.all([
       request(`/${tasksTable}?select=id,payload,position,updated_at&order=position.asc,id.asc`),
       request(`/${guestEstimatesTable}?select=task_id,back,front,qa,updated_at&order=updated_at.desc`),
-      request(`/${jiraTotalsTable}?select=epic_key,front,back,qa`).then((totals) => {
-        jiraTotals = new Map(totals.map(({ epic_key, ...points }) => [epic_key, points]));
+      request(`/${jiraTotalsTable}?select=epic_key,front,back,qa,front_count,back_count,qa_count`).then((totals) => {
+        jiraTotals = new Map(totals.map(({ epic_key, front, back, qa, front_count, back_count, qa_count }) => [
+          epic_key,
+          { jiraPoints: { front, back, qa }, jiraEstimatedCounts: { front: front_count, back: back_count, qa: qa_count } },
+        ]));
       }).catch((error) => console.warn('Не удалось прочитать оценки Jira', error)),
     ]);
     return mergeGuestEstimates(rows, guestRows).map((feature) => {
-      const points = jiraTotals.get(epicKeyFor(feature));
-      return points ? { ...feature, jiraPoints: points } : feature;
+      const totals = jiraTotals.get(epicKeyFor(feature));
+      return totals ? { ...feature, ...totals } : feature;
     });
   }
 
   async function refreshJiraPoints({ manual = false } = {}) {
-    if (!isOwner || jiraRefreshInFlight || (!manual && document.visibilityState === 'hidden')) return;
+    if (!isOwner || (!manual && document.visibilityState === 'hidden')) return;
+    if (jiraRefreshInFlight) {
+      if (manual) jiraManualRefresh = true;
+      return;
+    }
     const epicKeys = [...new Set(readLocalFeatures().map(epicKeyFor).filter((key) => /^UCHITC-\d+$/.test(key)))];
     if (!epicKeys.length) return;
     jiraRefreshInFlight = true;
+    jiraManualRefresh = manual;
     try {
       const totals = [];
       let errorCount = 0;
@@ -193,6 +202,9 @@ window.addEventListener('planroom:owner-ready', ({ detail }) => {
         });
         const result = await response.json();
         if (!response.ok || !result.ok) throw new Error(result.error || 'Сервер Jira недоступен');
+        if (!result.totals.every((row) => ['front_count', 'back_count', 'qa_count'].every((field) => Number.isInteger(row[field])))) {
+          throw new Error('Сервер интеграции не вернул количество оценённых задач');
+        }
         totals.push(...result.totals);
         errorCount += result.errors.length;
       }
@@ -204,13 +216,14 @@ window.addEventListener('planroom:owner-ready', ({ detail }) => {
         });
         await poll();
       }
-      if (errorCount) showToastSafe(`Jira SP обновлены для ${totals.length} эпиков. Ошибки обновления: ${errorCount}.`);
-      else if (manual) showToastSafe('Оценки Jira SP обновлены.');
+      if (jiraManualRefresh && errorCount) showToastSafe(`Jira: обновлено эпиков — ${totals.length}, ошибок — ${errorCount}.`);
+      else if (jiraManualRefresh) showToastSafe('Jira: оценки и количество задач обновлены.');
     } catch (error) {
       console.warn('Не удалось обновить оценки Jira', error);
-      if (manual) showToastSafe('Не удалось обновить Jira SP. В таблице сохранены последние оценки.');
+      if (jiraManualRefresh) showToastSafe('Не удалось обновить Jira. В таблице сохранены последние данные.');
     } finally {
       jiraRefreshInFlight = false;
+      jiraManualRefresh = false;
     }
   }
 

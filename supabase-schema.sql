@@ -122,11 +122,17 @@ create table if not exists public.planroom_jira_totals (
   qa numeric not null check (qa >= 0)
 );
 
+alter table public.planroom_jira_totals
+  add column if not exists front_count integer check (front_count >= 0),
+  add column if not exists back_count integer check (back_count >= 0),
+  add column if not exists qa_count integer check (qa_count >= 0);
+
 alter table public.planroom_jira_totals enable row level security;
 revoke all on public.planroom_jira_totals from anon, authenticated;
 grant select on public.planroom_jira_totals to anon, authenticated;
 grant insert, update on public.planroom_jira_totals to authenticated;
 
+drop policy if exists "read Jira totals for planner epics" on public.planroom_jira_totals;
 create policy "read Jira totals for planner epics"
   on public.planroom_jira_totals for select to anon, authenticated using (
     exists (select 1 from public.planroom_tasks as task
@@ -134,8 +140,10 @@ create policy "read Jira totals for planner epics"
         and task.payload->>'archived' is distinct from 'true')
   );
 
+drop policy if exists "owner can insert Jira totals" on public.planroom_jira_totals;
 create policy "owner can insert Jira totals"
   on public.planroom_jira_totals for insert to authenticated with check (public.planroom_is_admin());
+drop policy if exists "owner can update Jira totals" on public.planroom_jira_totals;
 create policy "owner can update Jira totals"
   on public.planroom_jira_totals for update to authenticated
   using (public.planroom_is_admin()) with check (public.planroom_is_admin());
