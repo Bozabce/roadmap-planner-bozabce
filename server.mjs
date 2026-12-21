@@ -23,7 +23,10 @@ const PLANNER_SPRINT_RANGES = {
   s1: ['2027-01-12', '2027-01-25'], s2: ['2027-01-26', '2027-02-08'], s3: ['2027-02-09', '2027-02-22'],
   s4: ['2027-02-23', '2027-03-08'], s5: ['2027-03-09', '2027-03-22'], s6: ['2027-03-23', '2027-04-05'],
   s7: ['2027-04-06', '2027-04-19'], s8: ['2027-04-20', '2027-05-03'], s9: ['2027-05-04', '2027-05-17'],
-  s10: ['2027-05-18', '2027-05-31'], s11: ['2027-06-01', '2027-06-14'], s12: ['2027-06-15', '2027-06-28'], s13: ['2027-06-29', '2027-07-01'],
+  s10: ['2027-05-18', '2027-05-31'], s11: ['2027-06-01', '2027-06-14'], s12: ['2027-06-15', '2027-06-28'], s13: ['2027-06-29', '2027-07-12'],
+  s14: ['2027-07-13', '2027-07-26'], s15: ['2027-07-27', '2027-08-09'],
+  s16: ['2027-08-10', '2027-08-23'], s17: ['2027-08-24', '2027-09-06'],
+  s18: ['2027-09-07', '2027-09-20'], s19: ['2027-09-21', '2027-09-30'],
 };
 
 const json = (value) => JSON.stringify(value, null, 2);
@@ -449,9 +452,51 @@ function jiraIssueRole(fields) {
   return labels.size === 1 ? [...labels][0] : '';
 }
 
+const JIRA_FACT_DATE = new Intl.DateTimeFormat('sv-SE', {
+  timeZone: 'Europe/Moscow', year: 'numeric', month: '2-digit', day: '2-digit',
+});
+const JIRA_REVIEW_STATUS = /^(?:review|(?:in )?code review(?: in progress)?|код ревью|на ревью|ревью)$/iu;
+const JIRA_RELEASE_STATUS = /^(?:ready (?:for|to) (?:deploy|release)|готов(?:о|а)? к релизу)$/iu;
+const JIRA_RESEARCH_PREFIX = /^\s*\[?\s*(?:front(?:end)?|back(?:end)?|qa)[\s_-]*(?:research|reserch|ресерч|исследование)\b/iu;
+
+function firstJiraFactTransition(issue, role) {
+  const { changelog } = issue;
+  if (!Array.isArray(changelog?.histories) || changelog.startAt !== 0 ||
+      changelog.histories.length !== changelog.total) {
+    throw new Error(`Неполная история переходов Jira для ${issue.key}`);
+  }
+  const target = role === 'qa' ? JIRA_RELEASE_STATUS : JIRA_REVIEW_STATUS;
+  let first = Infinity;
+  for (const entry of changelog.histories) {
+    const reachedTarget = entry.items.some((item) => {
+      if (item.field !== 'status') return false;
+      const status = String(item.toString || '').trim().replace(/[\s\p{Pd}]+/gu, ' ');
+      return target.test(status);
+    });
+    if (reachedTarget) {
+      const timestamp = Date.parse(entry.created);
+      if (!Number.isFinite(timestamp)) throw new Error(`Не удалось прочитать дату перехода Jira для ${issue.key}`);
+      first = Math.min(first, timestamp);
+    }
+  }
+  return Number.isFinite(first) ? JIRA_FACT_DATE.format(first) : '';
+}
+
+function addJiraFact(fact, issue, role, estimate) {
+  if (estimate === 0) return;
+  const date = firstJiraFactTransition(issue, role);
+  const sprint = Object.entries(PLANNER_SPRINT_RANGES).find(([, [start, end]]) => start <= date && date <= end);
+  if (!sprint) return;
+  const roles = (fact[sprint[0]] ??= {});
+  const bucket = (roles[role] ??= { storyPoints: 0, researchPoints: 0 });
+  bucket.storyPoints += estimate;
+  if (JIRA_RESEARCH_PREFIX.test(issue.fields.summary || '')) bucket.researchPoints += estimate;
+}
+
 async function jiraEpicTotals(epicKey, storyPointsField) {
   const points = { front: 0, back: 0, qa: 0 };
   const counts = { front: 0, back: 0, qa: 0 };
+  const jiraFact = {};
   const seen = new Set();
   let foundEpic = false;
   let startAt = 0;
@@ -462,6 +507,7 @@ async function jiraEpicTotals(epicKey, storyPointsField) {
       fields: `summary,status,labels,resolution,${storyPointsField}`,
       maxResults: '100',
       startAt: String(startAt),
+      expand: 'changelog',
     });
     const page = await apiRequest(`${CONFIG.jiraBase}/rest/api/2/search?${query}`, {
       headers: authHeaders(CONFIG.jiraToken, CONFIG.jiraUser),
@@ -471,7 +517,8 @@ async function jiraEpicTotals(epicKey, storyPointsField) {
       throw new Error('Jira returned an incomplete page');
     }
     total = page.total;
-    for (const { key, fields } of page.issues) {
+    for (const issue of page.issues) {
+      const { key, fields } = issue;
       if (seen.has(key)) throw new Error('Jira results changed while reading');
       seen.add(key);
       if (key === epicKey) { foundEpic = true; continue; }
@@ -482,6 +529,7 @@ async function jiraEpicTotals(epicKey, storyPointsField) {
       if (role && !cancelled && typeof estimate === 'number' && Number.isFinite(estimate) && estimate >= 0) {
         points[role] += estimate;
         counts[role] += 1;
+        addJiraFact(jiraFact, issue, role, estimate);
       }
     }
     startAt += page.issues.length;
@@ -493,6 +541,7 @@ async function jiraEpicTotals(epicKey, storyPointsField) {
     front_count: counts.front,
     back_count: counts.back,
     qa_count: counts.qa,
+    jira_fact: jiraFact,
   };
 }
 

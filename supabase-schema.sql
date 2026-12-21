@@ -125,7 +125,8 @@ create table if not exists public.planroom_jira_totals (
 alter table public.planroom_jira_totals
   add column if not exists front_count integer check (front_count >= 0),
   add column if not exists back_count integer check (back_count >= 0),
-  add column if not exists qa_count integer check (qa_count >= 0);
+  add column if not exists qa_count integer check (qa_count >= 0),
+  add column if not exists jira_fact jsonb check (jsonb_typeof(jira_fact) = 'object');
 
 alter table public.planroom_jira_totals enable row level security;
 revoke all on public.planroom_jira_totals from anon, authenticated;

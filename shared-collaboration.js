@@ -167,10 +167,10 @@ window.addEventListener('planroom:owner-ready', ({ detail }) => {
     const [rows, guestRows] = await Promise.all([
       request(`/${tasksTable}?select=id,payload,position,updated_at&order=position.asc,id.asc`),
       request(`/${guestEstimatesTable}?select=task_id,back,front,qa,updated_at&order=updated_at.desc`),
-      request(`/${jiraTotalsTable}?select=epic_key,front,back,qa,front_count,back_count,qa_count`).then((totals) => {
-        jiraTotals = new Map(totals.map(({ epic_key, front, back, qa, front_count, back_count, qa_count }) => [
+      request(`/${jiraTotalsTable}?select=epic_key,front,back,qa,front_count,back_count,qa_count,jira_fact`).then((totals) => {
+        jiraTotals = new Map(totals.map(({ epic_key, front, back, qa, front_count, back_count, qa_count, jira_fact }) => [
           epic_key,
-          { jiraPoints: { front, back, qa }, jiraEstimatedCounts: { front: front_count, back: back_count, qa: qa_count } },
+          { jiraPoints: { front, back, qa }, jiraEstimatedCounts: { front: front_count, back: back_count, qa: qa_count }, jiraFact: jira_fact },
         ]));
       }).catch((error) => console.warn('Не удалось прочитать оценки Jira', error)),
     ]);
@@ -205,6 +205,9 @@ window.addEventListener('planroom:owner-ready', ({ detail }) => {
         if (!result.totals.every((row) => ['front_count', 'back_count', 'qa_count'].every((field) => Number.isInteger(row[field])))) {
           throw new Error('Сервер интеграции не вернул количество оценённых задач');
         }
+        if (!result.totals.every(({ jira_fact }) => jira_fact && typeof jira_fact === 'object' && !Array.isArray(jira_fact))) {
+          throw new Error('Сервер интеграции не вернул факт по спринтам');
+        }
         totals.push(...result.totals);
         errorCount += result.errors.length;
       }
@@ -217,7 +220,7 @@ window.addEventListener('planroom:owner-ready', ({ detail }) => {
         await poll();
       }
       if (jiraManualRefresh && errorCount) showToastSafe(`Jira: обновлено эпиков — ${totals.length}, ошибок — ${errorCount}.`);
-      else if (jiraManualRefresh) showToastSafe('Jira: оценки и количество задач обновлены.');
+      else if (jiraManualRefresh) showToastSafe('Jira: оценки, количество задач и факт обновлены.');
     } catch (error) {
       console.warn('Не удалось обновить оценки Jira', error);
       if (jiraManualRefresh) showToastSafe('Не удалось обновить Jira. В таблице сохранены последние данные.');
