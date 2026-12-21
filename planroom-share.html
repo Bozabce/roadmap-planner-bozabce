@@ -146,6 +146,11 @@ body{font-size:14px}
 .fact-mode .plan-select{background:#e6e9e6;color:#9aa39d;border-color:#dfe3df}
 .fact-stack{display:grid;gap:3px;position:absolute;inset:10px 6px auto;z-index:2;margin-top:0;pointer-events:none}
 .fact-mode .fact-stack{position:relative;inset:auto;opacity:1}
+.fact-mode .fact-stack .fact-value{justify-content:space-between;gap:4px;padding:0 5px;white-space:nowrap}
+.fact-mode .fact-role{font:700 10px 'Manrope',sans-serif}
+.fact-mode .fact-points{font-variant-numeric:tabular-nums}
+.fact-mode .fact-points small{font-size:8px;font-weight:400}
+.fact-mode .fact-value.fact-zero{background:#f4f6f3;color:#65766e;box-shadow:none}
 .fact-mode span.phase-select{display:grid;place-items:center;padding:0;background-image:none;cursor:default}
 .fact-value{background:#438b68;box-shadow:0 2px 6px rgba(45,105,72,.22)}
 .fact-value.empty{visibility:visible;background:#d9e1da;color:transparent;box-shadow:none}
@@ -859,16 +864,18 @@ renderSprintCell = function renderSprintCellWithResearch(feature, sprint) {
       const fact = factRecord(feature, sprint.id, role);
       const research = researchPointsForCell(feature, sprint.id, role);
       const points = fact?.storyPoints ?? research;
-      if (!fact && !research) return '';
+      const hasActual = Boolean(fact || research || feature.jiraFact);
       const capacity = sprintCapacityPoints(sprint, role);
       const percent = capacity ? Math.round(points / capacity * 100) : 0;
+      const tooltip = hasActual ? `${formatNumber(points)} SP · ${percent}%` : 'Факт из Jira пока не загружен';
       const researchLabel = research ? (points === research ? ' (R)' : ` (R=${formatNumber(research)})`) : '';
-      return `<div class="fact-value">${formatNumber(points)}${researchLabel} / ${percent}%</div>`;
-    });
-    const emptyFact = '<div class="fact-value empty"></div>';
-    const factStack = facts.some(Boolean) ? `<div class="fact-stack">${facts.map((fact) => fact || emptyFact).join('')}</div>` : '';
+      const value = hasActual ? `<b class="fact-points">${formatNumber(points)} <small>SP${researchLabel}</small></b>` : '<span class="fact-points">—</span>';
+      return `<div class="fact-value${points ? '' : ' fact-zero'}" data-fact-role="${role}" title="${ROLE_LABELS[role]} · ${tooltip}">
+        <span class="fact-role">${ROLE_LABELS[role]}</span>${value}
+      </div>`;
+    }).join('');
     const phase = pbr ? '<span class="phase-select is-pbr">PBR</span>' : '';
-    return `<div class="sprint-cell">${factStack}${phase}</div>`;
+    return `<div class="sprint-cell" data-fact-sprint="${sprint.id}"><div class="fact-stack">${facts}</div>${phase}</div>`;
   }
   const phase = pbr ? 'pbr' : researchPhase ? 'research' : '';
   const plans = phase ? '' : `<div class="plan-stack">${DISPLAY_ROLES.map((role) => renderPlanSelect(feature, sprint.id, role)).join('')}</div>`;
@@ -891,6 +898,6 @@ setInterval(() => void hydrateExternalSync(), 7 * 24 * 60 * 60 * 1000);
       pollMs: 10000,
     };
   </script>
-  <script src="shared-collaboration.js?v=20261221-jira-fact"></script>
+  <script src="shared-collaboration.js?v=20261221-fact-roles"></script>
   </body>
 </html>
