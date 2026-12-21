@@ -17,6 +17,7 @@ window.addEventListener('planroom:owner-ready', ({ detail }) => {
   const apiBase = configured ? `${String(config.supabaseUrl).replace(/\/$/, '')}/rest/v1` : '';
   const authBase = configured ? `${String(config.supabaseUrl).replace(/\/$/, '')}/auth/v1` : '';
   const tasksTable = config.tasksTable || 'planroom_tasks';
+  const jiraTotalsTable = 'planroom_jira_totals';
   const commentsTable = config.commentsTable || 'planroom_comments';
   const guestEstimatesTable = config.guestEstimatesTable || 'planroom_guest_estimates';
   const bridgeBase = String(config.bridgeBase || 'http://127.0.0.1:4174').replace(/\/$/, '');
@@ -31,6 +32,8 @@ window.addEventListener('planroom:owner-ready', ({ detail }) => {
   let lastRemoteSignature = '';
   let authCooldownTimer = null;
   let authRefreshTimer = null;
+  let jiraRefreshInFlight = false;
+  let jiraTotals = new Map();
 
   function jsonHeaders(prefer = '', token = '') {
     return { apikey: config.anonKey, Authorization: `Bearer ${token || session?.access_token || config.anonKey}`, 'Content-Type': 'application/json', ...(prefer ? { Prefer: prefer } : {}) };
@@ -155,9 +158,60 @@ window.addEventListener('planroom:owner-ready', ({ detail }) => {
       return { ...payload, estimates: { ...(payload.estimates || {}), groomed: { ...(payload.estimates?.groomed || {}), back: Number(overlay.back || 0), front: Number(overlay.front || 0), qa: Number(overlay.qa || 0) } } };
     }).filter((payload) => payload && payload.id && !payload.archived);
   }
+  function epicKeyFor(feature) {
+    return String(feature.jiraKey || feature.sync?.epicKey || '').trim().toUpperCase();
+  }
+
   async function readRemoteSnapshot() {
-    const [rows, guestRows] = await Promise.all([request(`/${tasksTable}?select=id,payload,position,updated_at&order=position.asc,id.asc`), request(`/${guestEstimatesTable}?select=task_id,back,front,qa,updated_at&order=updated_at.desc`)]);
-    return mergeGuestEstimates(rows, guestRows);
+    const [rows, guestRows] = await Promise.all([
+      request(`/${tasksTable}?select=id,payload,position,updated_at&order=position.asc,id.asc`),
+      request(`/${guestEstimatesTable}?select=task_id,back,front,qa,updated_at&order=updated_at.desc`),
+      request(`/${jiraTotalsTable}?select=epic_key,front,back,qa`).then((totals) => {
+        jiraTotals = new Map(totals.map(({ epic_key, ...points }) => [epic_key, points]));
+      }).catch((error) => console.warn('Не удалось прочитать оценки Jira', error)),
+    ]);
+    return mergeGuestEstimates(rows, guestRows).map((feature) => {
+      const points = jiraTotals.get(epicKeyFor(feature));
+      return points ? { ...feature, jiraPoints: points } : feature;
+    });
+  }
+
+  async function refreshJiraPoints({ manual = false } = {}) {
+    if (!isOwner || jiraRefreshInFlight || (!manual && document.visibilityState === 'hidden')) return;
+    const epicKeys = [...new Set(readLocalFeatures().map(epicKeyFor).filter((key) => /^UCHITC-\d+$/.test(key)))];
+    if (!epicKeys.length) return;
+    jiraRefreshInFlight = true;
+    try {
+      const totals = [];
+      let errorCount = 0;
+      for (let index = 0; index < epicKeys.length; index += 60) {
+        const response = await fetch('/api/refresh-jira-points', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ epicKeys: epicKeys.slice(index, index + 60) }),
+          signal: AbortSignal.timeout(120000),
+        });
+        const result = await response.json();
+        if (!response.ok || !result.ok) throw new Error(result.error || 'Сервер Jira недоступен');
+        totals.push(...result.totals);
+        errorCount += result.errors.length;
+      }
+      if (totals.length) {
+        await request(`/${jiraTotalsTable}?on_conflict=epic_key`, {
+          method: 'POST',
+          headers: { Prefer: 'resolution=merge-duplicates,return=minimal' },
+          body: JSON.stringify(totals),
+        });
+        await poll();
+      }
+      if (errorCount) showToastSafe(`Jira SP обновлены для ${totals.length} эпиков. Ошибки обновления: ${errorCount}.`);
+      else if (manual) showToastSafe('Оценки Jira SP обновлены.');
+    } catch (error) {
+      console.warn('Не удалось обновить оценки Jira', error);
+      if (manual) showToastSafe('Не удалось обновить Jira SP. В таблице сохранены последние оценки.');
+    } finally {
+      jiraRefreshInFlight = false;
+    }
   }
 
   async function pushLocal({ quiet = false } = {}) {
@@ -358,7 +412,14 @@ window.addEventListener('planroom:owner-ready', ({ detail }) => {
       setupOwnerSyncListeners.timer = setTimeout(() => void pushLocal(), 500);
     }
     const grid = document.querySelector('#ganttGrid'); if (grid) new MutationObserver(() => applyPermissions()).observe(grid, { childList: true }); applyPermissions();
-    pollTimer = window.setInterval(() => void poll(), pollMs); window.addEventListener('beforeunload', () => window.clearInterval(pollTimer), { once: true });
+    pollTimer = window.setInterval(() => void poll(), pollMs);
+    document.querySelector('#importButton')?.addEventListener('click', () => void refreshJiraPoints({ manual: true }));
+    void refreshJiraPoints();
+    const jiraTimer = window.setInterval(() => void refreshJiraPoints(), 15 * 60 * 1000);
+    window.addEventListener('beforeunload', () => {
+      window.clearInterval(pollTimer);
+      window.clearInterval(jiraTimer);
+    }, { once: true });
   }
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init, { once: true }); else void init();
 })();

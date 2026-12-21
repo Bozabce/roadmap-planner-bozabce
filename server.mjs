@@ -440,6 +440,70 @@ async function jiraFields() {
   return fields.reduce((map, field) => { map[field.name] = field.id; return map; }, {});
 }
 
+const JIRA_ROLES = { front: 'front', frontend: 'front', back: 'back', backend: 'back', qa: 'qa' };
+
+function jiraIssueRole(fields) {
+  const prefix = String(fields.summary || '').match(/^\s*\[\s*(frontend|front|backend|back|qa)\b/i);
+  if (prefix) return JIRA_ROLES[prefix[1].toLowerCase()];
+  const labels = new Set((fields.labels || []).map((label) => JIRA_ROLES[String(label).toLowerCase()]).filter(Boolean));
+  return labels.size === 1 ? [...labels][0] : '';
+}
+
+async function jiraEpicTotals(epicKey, storyPointsField) {
+  const points = { front: 0, back: 0, qa: 0 };
+  const seen = new Set();
+  let foundEpic = false;
+  let startAt = 0;
+  let total;
+  do {
+    const query = new URLSearchParams({
+      jql: `(key = ${epicKey} OR "Epic Link" = ${epicKey} OR parent = ${epicKey}) ORDER BY key`,
+      fields: `summary,status,labels,resolution,${storyPointsField}`,
+      maxResults: '100',
+      startAt: String(startAt),
+    });
+    const page = await apiRequest(`${CONFIG.jiraBase}/rest/api/2/search?${query}`, {
+      headers: authHeaders(CONFIG.jiraToken, CONFIG.jiraUser),
+    });
+    if (!Array.isArray(page.issues) || !Number.isInteger(page.total) || page.startAt !== startAt ||
+        (total !== undefined && page.total !== total) || (!page.issues.length && startAt < page.total)) {
+      throw new Error('Jira returned an incomplete page');
+    }
+    total = page.total;
+    for (const { key, fields } of page.issues) {
+      if (seen.has(key)) throw new Error('Jira results changed while reading');
+      seen.add(key);
+      if (key === epicKey) { foundEpic = true; continue; }
+      const role = jiraIssueRole(fields);
+      const cancelled = [fields.status?.name, fields.resolution?.name].some((name) =>
+        /^(?:won['’]?t (?:do|fix)|cancelled|canceled|отменено|отменена)$/iu.test(String(name || '').trim()));
+      const estimate = fields[storyPointsField];
+      if (role && !cancelled && typeof estimate === 'number' && Number.isFinite(estimate) && estimate >= 0) {
+        points[role] += estimate;
+      }
+    }
+    startAt += page.issues.length;
+  } while (startAt < total);
+  if (!foundEpic) throw new Error('Эпик недоступен в Jira');
+  return { epic_key: epicKey, ...points };
+}
+
+async function refreshJiraTotals(epicKeys) {
+  if (!CONFIG.jiraToken && !CONFIG.jiraUser) throw new Error('Не настроен доступ к Jira');
+  const fields = await jiraFields();
+  const storyPointsField = fields['Story Points'];
+  if (!storyPointsField) throw new Error('Поле Story Points недоступно в Jira');
+  const totals = [];
+  const errors = [];
+  for (let index = 0; index < epicKeys.length; index += 4) {
+    await Promise.all(epicKeys.slice(index, index + 4).map(async (epicKey) => {
+      try { totals.push(await jiraEpicTotals(epicKey, storyPointsField)); }
+      catch (error) { errors.push({ epicKey, error: error.message }); }
+    }));
+  }
+  return { totals, errors };
+}
+
 async function createJiraObjects(feature, confluenceUrl = feature.confluence || '') {
   const fields = await jiraFields();
   const epicFields = { project: { key: CONFIG.jiraProject }, summary: feature.title, issuetype: { name: 'Epic' } };
@@ -690,6 +754,20 @@ const server = createServer(async (req, res) => {
     if (req.method === 'OPTIONS') { res.writeHead(204, { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': 'Content-Type', 'Access-Control-Allow-Methods': 'GET,POST,OPTIONS' }); return res.end(); }
     const url = new URL(req.url, `http://${req.headers.host}`);
     if (url.pathname === '/api/health' && req.method === 'GET') return send(res, 200, { ok: true, configured: requireConfig().length === 0, missing: requireConfig() });
+    if (url.pathname === '/api/refresh-jira-points' && req.method === 'POST') {
+      const origin = req.headers.origin;
+      if (origin && !['https://bozabce.github.io', `http://127.0.0.1:${PORT}`, `http://localhost:${PORT}`].includes(origin)) {
+        return send(res, 403, { ok: false, error: 'Недопустимый источник запроса' });
+      }
+      const body = await readBody(req);
+      const epicKeys = Array.isArray(body.epicKeys) ? [...new Set(body.epicKeys)] : [];
+      if (epicKeys.length > 60 || epicKeys.some((key) =>
+        typeof key !== 'string' || !/^[A-Z][A-Z0-9_]*-\d+$/.test(key) || !key.startsWith(`${CONFIG.jiraProject}-`))) {
+        return send(res, 400, { ok: false, error: 'Некорректные ключи эпиков Jira' });
+      }
+      try { return send(res, 200, { ok: true, ...await refreshJiraTotals(epicKeys) }); }
+      catch (error) { return send(res, 502, { ok: false, error: error.message }); }
+    }
     if (url.pathname === '/api/refresh-confluence' && req.method === 'POST') {
       const body = await readBody(req);
       const features = Array.isArray(body.features) ? body.features.filter((feature) => feature?.id) : [];

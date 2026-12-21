@@ -115,3 +115,27 @@ drop trigger if exists planroom_guest_estimates_touch_updated_at on public.planr
 create trigger planroom_guest_estimates_touch_updated_at
 before update on public.planroom_guest_estimates
 for each row execute function public.touch_planroom_task();
+create table if not exists public.planroom_jira_totals (
+  epic_key text primary key check (epic_key ~ '^[A-Z][A-Z0-9_]*-[0-9]+$'),
+  front numeric not null check (front >= 0),
+  back numeric not null check (back >= 0),
+  qa numeric not null check (qa >= 0)
+);
+
+alter table public.planroom_jira_totals enable row level security;
+revoke all on public.planroom_jira_totals from anon, authenticated;
+grant select on public.planroom_jira_totals to anon, authenticated;
+grant insert, update on public.planroom_jira_totals to authenticated;
+
+create policy "read Jira totals for planner epics"
+  on public.planroom_jira_totals for select to anon, authenticated using (
+    exists (select 1 from public.planroom_tasks as task
+      where coalesce(nullif(task.payload->>'jiraKey', ''), task.payload->'sync'->>'epicKey') = epic_key
+        and task.payload->>'archived' is distinct from 'true')
+  );
+
+create policy "owner can insert Jira totals"
+  on public.planroom_jira_totals for insert to authenticated with check (public.planroom_is_admin());
+create policy "owner can update Jira totals"
+  on public.planroom_jira_totals for update to authenticated
+  using (public.planroom_is_admin()) with check (public.planroom_is_admin());
