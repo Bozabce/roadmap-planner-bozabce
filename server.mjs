@@ -460,13 +460,15 @@ const JIRA_FACT_DATE = new Intl.DateTimeFormat('sv-SE', {
 const JIRA_REVIEW_STATUS = /^(?:review|(?:in )?code review(?: in progress)?|код ревью|на ревью|ревью)$/iu;
 const JIRA_RELEASE_STATUS = /^(?:ready (?:for|to) (?:deploy|release)|готов(?:о|а)? к релизу)$/iu;
 
-function firstJiraFactTransition(issue, role) {
+const JIRA_RESEARCH_DONE = /^(?:done|closed|resolved|готово|выполнено|закрыто)$/iu;
+const JIRA_WORK_STARTED = /^(?:in progress|в работе)$/iu;
+
+function firstJiraStatusAt(issue, target) {
   const { changelog } = issue;
   if (!Array.isArray(changelog?.histories) || changelog.startAt !== 0 ||
       changelog.histories.length !== changelog.total) {
     throw new Error(`Неполная история переходов Jira для ${issue.key}`);
   }
-  const target = role === 'qa' ? JIRA_RELEASE_STATUS : JIRA_REVIEW_STATUS;
   let first = Infinity;
   for (const entry of changelog.histories) {
     const reachedTarget = entry.items.some((item) => {
@@ -480,23 +482,49 @@ function firstJiraFactTransition(issue, role) {
       first = Math.min(first, timestamp);
     }
   }
-  return Number.isFinite(first) ? JIRA_FACT_DATE.format(first) : '';
+  return first;
 }
 
-function addJiraFact(fact, completed, issue, role, estimate) {
+function jiraResearchSprintDate(sprintValue, workStarted, milestone) {
+  const sprints = (Array.isArray(sprintValue) ? sprintValue : [sprintValue]).map((sprint) => {
+    const timestamp = (key) => Date.parse(typeof sprint === 'string'
+      ? sprint.match(new RegExp(`(?:[\\[,]|^)\\s*${key}=([^,\\]]+)`))?.[1]
+      : sprint?.[key]);
+    return {
+      start: timestamp('startDate'),
+      end: timestamp('completeDate') || timestamp('endDate') || Infinity,
+    };
+  }).filter(({ start }) => Number.isFinite(start));
+  const findAssigned = (timestamp) => sprints.find(({ start, end }) => start <= timestamp && timestamp <= end);
+  const assigned = (workStarted <= milestone && findAssigned(workStarted)) || findAssigned(milestone);
+  return JIRA_FACT_DATE.format(assigned?.start ?? milestone);
+}
+
+function addJiraFact(fact, completed, issue, role, estimate, sprintField) {
   if (estimate === 0) return;
-  const date = firstJiraFactTransition(issue, role);
-  if (!date) return;
+  const research = Boolean(researchRoleFromSummary(issue.fields.summary));
+  const target = role === 'qa' ? JIRA_RELEASE_STATUS : JIRA_REVIEW_STATUS;
+  let milestone = firstJiraStatusAt(issue, target);
+  if (research) {
+    milestone = Math.min(milestone, firstJiraStatusAt(issue, JIRA_RESEARCH_DONE));
+    if (issue.fields.status?.statusCategory?.key === 'done') {
+      milestone = Math.min(milestone, Date.parse(issue.fields.resolutiondate) || Infinity);
+    }
+  }
+  if (!Number.isFinite(milestone)) return;
   completed[role] += estimate;
+  const date = research
+    ? jiraResearchSprintDate(issue.fields[sprintField], firstJiraStatusAt(issue, JIRA_WORK_STARTED), milestone)
+    : JIRA_FACT_DATE.format(milestone);
   const sprint = Object.entries(PLANNER_SPRINT_RANGES).find(([, [start, end]]) => start <= date && date <= end);
   if (!sprint) return;
   const roles = (fact[sprint[0]] ??= {});
   const bucket = (roles[role] ??= { storyPoints: 0, researchPoints: 0 });
   bucket.storyPoints += estimate;
-  if (researchRoleFromSummary(issue.fields.summary)) bucket.researchPoints += estimate;
+  if (research) bucket.researchPoints += estimate;
 }
 
-async function jiraEpicTotals(epicKey, storyPointsField) {
+async function jiraEpicTotals(epicKey, storyPointsField, sprintField) {
   const points = { front: 0, back: 0, qa: 0 };
   const counts = { front: 0, back: 0, qa: 0 };
   const jiraFact = {};
@@ -508,7 +536,7 @@ async function jiraEpicTotals(epicKey, storyPointsField) {
   do {
     const query = new URLSearchParams({
       jql: `(key = ${epicKey} OR "Epic Link" = ${epicKey} OR parent = ${epicKey}) ORDER BY key`,
-      fields: `summary,status,labels,resolution,${storyPointsField}`,
+      fields: ['summary', 'status', 'labels', 'resolution', 'resolutiondate', storyPointsField, sprintField].filter(Boolean).join(','),
       maxResults: '100',
       startAt: String(startAt),
       expand: 'changelog',
@@ -533,7 +561,7 @@ async function jiraEpicTotals(epicKey, storyPointsField) {
       if (role && !cancelled && typeof estimate === 'number' && Number.isFinite(estimate) && estimate >= 0) {
         points[role] += estimate;
         counts[role] += 1;
-        addJiraFact(jiraFact, completed, issue, role, estimate);
+        addJiraFact(jiraFact, completed, issue, role, estimate, sprintField);
       }
     }
     startAt += page.issues.length;
@@ -559,7 +587,7 @@ async function refreshJiraTotals(epicKeys) {
   const errors = [];
   for (let index = 0; index < epicKeys.length; index += 4) {
     await Promise.all(epicKeys.slice(index, index + 4).map(async (epicKey) => {
-      try { totals.push(await jiraEpicTotals(epicKey, storyPointsField)); }
+      try { totals.push(await jiraEpicTotals(epicKey, storyPointsField, fields.Sprint)); }
       catch (error) { errors.push({ epicKey, error: error.message }); }
     }));
   }
