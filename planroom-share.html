@@ -66,7 +66,7 @@
 @media(max-width:1100px){.main-content{padding:24px}.topbar{align-items:flex-start;flex-direction:column}.topbar-actions{width:100%;justify-content:flex-end}.toolbar{align-items:flex-start;flex-direction:column}.toolbar-controls{width:100%}.search-field{flex:1}.search-field input{width:100%}}@media(max-width:700px){.main-content{padding:18px 12px 30px}.period-title h1{font-size:28px}.topbar-actions{justify-content:flex-start;flex-wrap:wrap}.toolbar-controls{flex-wrap:wrap}.compact-select{flex:1}.estimate-columns,.two-columns{grid-template-columns:1fr}.form-field.wide{grid-column:auto}.check-field{padding-top:0}}
 
 /* Планировщик: закреплённая левая часть и более читаемые значения. */
-:root{--grid-template:300px 86px 126px 106px repeat(22,minmax(105px,1fr));--sticky-task:0px;--sticky-status:300px;--sticky-estimate:386px;--sticky-jira:512px}
+:root{--grid-template:300px 86px 126px 116px repeat(22,minmax(105px,1fr));--sticky-task:0px;--sticky-status:300px;--sticky-estimate:386px;--sticky-jira:512px}
 body{font-size:14px}
 .feature-cell,.status-cell,.estimate-cell,.jira-cell{background:#fff}
 .gantt-header>.header-cell:nth-child(1),.gantt-row>.feature-cell{position:sticky;left:var(--sticky-task);z-index:5;background:#fff}
@@ -146,10 +146,12 @@ body{font-size:14px}
 .fact-mode .plan-select{background:#e6e9e6;color:#9aa39d;border-color:#dfe3df}
 .fact-stack{display:grid;gap:3px;position:absolute;inset:10px 6px auto;z-index:2;margin-top:0;pointer-events:none}
 .fact-mode .fact-stack{position:relative;inset:auto;opacity:1}
-.fact-mode .fact-stack .fact-value{justify-content:space-between;gap:4px;padding:0 5px;white-space:nowrap}
-.fact-mode .fact-role{font:700 10px 'Manrope',sans-serif}
-.fact-mode .fact-points{font-variant-numeric:tabular-nums}
-.fact-mode .fact-points small{font-size:8px;font-weight:400}
+.fact-mode .fact-stack .fact-value{gap:4px;padding:0 3px;white-space:nowrap}
+.fact-mode .fact-points,.jira-cell .role-value{font-variant-numeric:tabular-nums;white-space:nowrap}
+.fact-mode .fact-research{background:#f8dea0;color:#604a21;border-radius:3px;padding:1px 3px;font-size:9px}
+.fact-mode span.phase-select.is-research{background-image:none}
+.jira-cell .role-name{flex:0 0 auto}
+.jira-cell .role-value{margin-left:auto}
 .fact-mode .fact-value.fact-zero{background:#f4f6f3;color:#65766e;box-shadow:none}
 .fact-mode span.phase-select{display:grid;place-items:center;padding:0;background-image:none;cursor:default}
 .fact-value{background:#438b68;box-shadow:0 2px 6px rgba(45,105,72,.22)}
@@ -189,6 +191,8 @@ const SOURCE_JIRA = 'https://jira.vk.team/secure/RapidBoard.jspa?rapidView=8286&
 const ROLES = ['back', 'front', 'qa'];
 const ROLE_LABELS = { back: 'Back', front: 'Front', qa: 'QA' };
 const DISPLAY_ROLES = ['front', 'back', 'qa'];
+const PLANNER_DATE_FORMAT = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Europe/Moscow' });
+let plannerToday = PLANNER_DATE_FORMAT.format(new Date());
 const ESTIMATE_OPTIONS = [0, 0.2, 0.5, 1, 1.5, 2, 2.5, 3, 4, 5];
 const CONFLUENCE_META = {
   'Маркетплейс материалов в ПкУ': { pageId: '1816367538', abTestName: 'marketplace_for_content_restriction', description: '<h3>Контекст</h3><p>В сентябре запустили фичу «Ограничение контента в ПкУ». 44% трафика в ПкУ не выполняет условие доступа к контенту. При этом контент уже формирует 74% выручки за год.</p><h3>Вариант решения</h3><p>Добавляем оплату доступа к контенту для учителя, ученика и родителя прямо в сценарии ограничения.</p><h3>Гипотеза</h3><p>Если запустить оплату для учителей без доступа к контенту, а также для учеников и родителей, то увеличим выручку и сможем развивать новую модель монетизации.</p><h3>Описание для дизайнера</h3><p>Показываем понятную причину ограничения, стоимость доступа и следующий шаг для каждого типа пользователя.</p>' },
@@ -394,7 +398,7 @@ function persist() { localStorage.setItem(STORAGE_KEY, JSON.stringify(state.feat
 function formatNumber(value) { return Number(value || 0).toLocaleString('ru-RU', { maximumFractionDigits: 1 }); }
 function formatDate(value) { if (!value) return 'дата не задана'; return new Date(`${value}T12:00:00`).toLocaleDateString('ru-RU', { day: '2-digit', month: 'short' }).replace(' г.', ''); }
 function formatResearchDate(value) { if (!value) return '—'; return new Date(`${value}T12:00:00`).toLocaleDateString('ru-RU', { day: '2-digit', month: '2-digit', year: 'numeric' }); }
-function sprintHasEstimate(feature, sprint) { return ROLES.some((role) => Number(feature.plan?.[sprint.id]?.[role] || 0) > 0); }
+function sprintHasEstimate(feature, sprint) { return ROLES.some((role) => Number(feature.planStoryPoints?.[sprint.id]?.[role] ?? feature.plan?.[sprint.id]?.[role] ?? 0) > 0); }
 function firstPlannedSprint(feature) { return SPRINTS.find((sprint) => sprintHasEstimate(feature, sprint)) || null; }
 function lastPlannedSprint(feature) { return [...SPRINTS].reverse().find((sprint) => sprintHasEstimate(feature, sprint)) || null; }
 function lastFridayBefore(value) {
@@ -425,6 +429,28 @@ function statusLabel(status) { return { idea: 'Идея', research: 'Рисер�
 function trackLabel(track) { return { simulators: 'Тренажёры', 'self-learning': 'Self-Lerning', pure: 'Pure', marketplace: 'Marketplace', trainers: 'Статистика' }[track] || track; }
 function visibleFeatures() { const query = state.query.trim().toLowerCase(); return state.features.filter((feature) => (state.track === 'all' || feature.track === state.track) && (state.status === 'all' || feature.status === state.status) && (!query || `${feature.title} ${feature.abTestName} ${feature.jiraKey}`.toLowerCase().includes(query))); }
 function estimateFor(feature, role) { return Number(feature.estimates.groomed?.[role] || feature.estimates.primary?.[role] || 0); }
+function isFutureSprint(sprint) {
+  return sprint.startDate > plannerToday;
+}
+function storyPointPlanLimit(feature, sprintId, role) {
+  const otherSprints = SPRINTS.reduce((sum, sprint) =>
+    sprint.id === sprintId ? sum : sum + Number(feature.planStoryPoints?.[sprint.id]?.[role] || 0), 0);
+  return Math.max(0, Number((Number(feature.jiraPoints?.[role] || 0) - otherSprints).toFixed(6)));
+}
+function saveStoryPointPlan(feature, sprint, role, value) {
+  const limit = storyPointPlanLimit(feature, sprint.id, role);
+  if (!isFutureSprint(sprint) || !Number.isFinite(value) || value < 0 || value > limit) {
+    showToast(`${ROLE_LABELS[role]} · доступно ${formatNumber(limit)} SP.`);
+    render();
+    return;
+  }
+  const plan = (feature.planStoryPoints ??= {});
+  (plan[sprint.id] ??= {})[role] = value;
+  feature.plan[sprint.id][role] = 0;
+  refreshResearchBrief(feature);
+  persist();
+  render();
+}
 function sumPlan(feature, role, excludeSprint = '') { return SPRINTS.reduce((sum, sprint) => sum + (sprint.id === excludeSprint ? 0 : Number(feature.plan?.[sprint.id]?.[role] || 0)), 0); }
 function planOptions(feature, sprintId, role) { const current = Number(feature.plan?.[sprintId]?.[role] || 0); const remaining = Math.max(0, estimateFor(feature, role) - sumPlan(feature, role, sprintId)); const max = feature.allowOverplan ? 5 : Math.max(current, remaining); return ESTIMATE_OPTIONS.map((value) => ({ value, disabled: value > max && value !== current })); }
 function factRecord(feature, sprintId, role) {
@@ -440,7 +466,7 @@ function syncStatusLabel(feature) { if (feature.syncStatus === 'synced') return 
 function renderTags(feature) { const epicTag = feature.jiraKey ? `<a class="tag epic-tag" href="https://jira.vk.team/browse/${feature.jiraKey}" target="_blank" rel="noopener">Эпик ${feature.jiraKey}</a>` : ''; const figmaTag = /^https?:\/\/\S+$/i.test(String(feature.figmaUrl || '')) ? `<a class="tag figma-tag" href="${feature.figmaUrl}" target="_blank" rel="noopener">Фигма</a>` : ''; return `<span class="tag release ${feature.releaseStrict ? 'strict' : ''}">${feature.releaseStrict ? '● ' : ''}${formatDate(feature.release)}</span><span class="tag track">${trackLabel(feature.track)}</span>${figmaTag}<span class="tag priority ${feature.priority}">${priorityLabel(feature.priority)}</span><span class="tag exposure">${feature.exposure === 'ab' ? 'АБ' : 'на всех'}</span><span class="tag type">${feature.type.replace(' - Product', '')}</span>${epicTag}${syncStatusLabel(feature)}`; }
 function renderPlanSelect(feature, sprintId, role) { const value = Number(feature.plan?.[sprintId]?.[role] || 0); const options = planOptions(feature, sprintId, role).map(({ value: option, disabled }) => `<option value="${option}" ${option === value ? 'selected' : ''} ${disabled ? 'disabled' : ''}>${option ? formatNumber(option) : '—'}</option>`).join(''); return `<select class="plan-select ${value > 0 ? 'is-filled' : ''}" data-plan="${feature.id}|${sprintId}|${role}" aria-label="${ROLE_LABELS[role]}: ${formatNumber(value)}">${options}</select>`; }
 function normalizeFeature(feature) { const meta = CONFLUENCE_META[feature.title]; const demoSeed = DEMO_FEATURES.find((item) => item.id === feature.id); const snapshot = snapshotFor(feature.title); const isGenericConfluence = (url) => String(url || '').includes('pageId=1274743602'); const normalized = meta && feature.source === 'google-sheet' ? { ...feature, confluence: confluenceUrl(meta.pageId), abTestName: meta.abTestName || '', abLink: meta.abTestName ? confluenceUrl(meta.pageId) : '', descriptionHtml: meta.description || feature.descriptionHtml || '' } : { ...feature, confluence: isGenericConfluence(feature.confluence) ? '' : feature.confluence, abLink: isGenericConfluence(feature.abLink) ? '' : feature.abLink }; const syncOverride = MANUAL_SYNC_OVERRIDES[String(feature.title || '').trim().toLowerCase()] || {}; const hydrated = { ...normalized, ...syncOverride }; const withDescription = demoSeed && !String(hydrated.descriptionHtml || '').includes('Вариант решения') ? { ...hydrated, descriptionHtml: demoSeed.descriptionHtml } : hydrated; const withSnapshot = snapshot ? { ...withDescription, jiraKey: snapshot.epicKey || withDescription.jiraKey, jiraPoints: snapshot.jiraPoints || withDescription.jiraPoints, fact: normalizeSnapshotFact(snapshot) || withDescription.fact } : withDescription; const migrated = migrateFeatureSprintData(withSnapshot); const hasLegacyFact = !snapshot && Object.values(migrated.fact || {}).some((sprintFact) => Object.values(sprintFact || {}).some((value) => typeof value === 'number')); return hasLegacyFact ? { ...migrated, fact: buildFact(migrated.plan || emptyPlan(), migrated.status === 'done', migrated.jiraPoints || {}) } : migrated; }
-function renderHeader() { const headers = '<div class="gantt-header"><div class="header-cell">Задача</div><div class="header-cell">Статус</div><div class="header-cell">Первичная оценка</div><div class="header-cell" title="Сумма Story Points и количество оценённых задач">Jira SP / задач</div>' + SPRINTS.map((sprint) => '<div class="header-cell sprint-head"><strong>' + sprint.date + '</strong></div>').join('') + '</div>'; const rows = DISPLAY_ROLES.map((role) => '<div class="capacity-row"><div class="capacity-label"><span class="live-dot"></span><b>Загрузка · ' + ROLE_LABELS[role] + '</b></div>' + SPRINTS.map((sprint) => { const used = visibleFeatures().reduce((sum, feature) => sum + effectiveValue(feature, sprint.id, role), 0); const capacity = state.showFact ? sprintCapacityPoints(sprint, role) : 1; const percent = Math.round(used * 100); const tone = percent > 100 ? 'over' : percent < 65 ? 'low' : ''; return '<div class="capacity-cell ' + tone + '"><span class="capacity-part plan"><b>' + formatNumber(used * capacity) + '</b></span><span class="capacity-part capability"><b>' + capacity + '</b></span><span class="capacity-part load"><b>' + percent + '%</b></span></div>'; }).join('') + '</div>').join(''); return headers + rows; }
+function renderHeader() { const headers = '<div class="gantt-header"><div class="header-cell">Задача</div><div class="header-cell">Статус</div><div class="header-cell">Первичная оценка</div><div class="header-cell" title="' + (state.showFact ? 'Выполнено / всего оценено в Jira' : 'Всего оценено в Jira') + '">Jira SP</div>' + SPRINTS.map((sprint) => '<div class="header-cell sprint-head"><strong>' + sprint.date + '</strong></div>').join('') + '</div>'; const rows = DISPLAY_ROLES.map((role) => '<div class="capacity-row"><div class="capacity-label"><span class="live-dot"></span><b>Загрузка · ' + ROLE_LABELS[role] + '</b></div>' + SPRINTS.map((sprint) => { const used = visibleFeatures().reduce((sum, feature) => sum + effectiveValue(feature, sprint.id, role), 0); const capacity = state.showFact || isFutureSprint(sprint) ? sprintCapacityPoints(sprint, role) : 1; const percent = Math.round(used * 100); const tone = percent > 100 ? 'over' : percent < 65 ? 'low' : ''; return '<div class="capacity-cell ' + tone + '"><span class="capacity-part plan"><b>' + formatNumber(used * capacity) + '</b></span><span class="capacity-part capability"><b>' + capacity + '</b></span><span class="capacity-part load"><b>' + percent + '%</b></span></div>'; }).join('') + '</div>').join(''); return headers + rows; }
 function renderRoleLine(role, value, extraClass = '') { return '<div class="role-line ' + extraClass + '"><span class="role-name">' + ROLE_LABELS[role] + '</span><b class="role-value">' + formatNumber(value) + '</b></div>'; }
 function renderEstimateBlock(title, values, extraClass = '') { return '<div class="estimate-block ' + extraClass + '"><small>' + title + '</small>' + DISPLAY_ROLES.map((role) => renderRoleLine(role, values?.[role])).join('') + '</div>'; }
 function renderPrimarySelect(feature, role) { const value = Number(feature.estimates?.primary?.[role] || 0); const options = ESTIMATE_OPTIONS.map((option) => `<option value="${option}" ${option === value ? 'selected' : ''}>${option ? formatNumber(option) : '—'}</option>`).join(''); return `<select class="primary-estimate-select" data-primary="${feature.id}|${role}" aria-label="Первичная оценка ${ROLE_LABELS[role]}">${options}</select>`; }
@@ -448,18 +474,20 @@ function renderPrimaryEstimateBlock(feature) { return '<div class="estimate-bloc
 function tableEstimateValues(feature) { const primary = feature.estimates?.primary || {}; const hasPrimary = ROLES.some((role) => Number(primary[role] || 0) > 0); return hasPrimary ? primary : (feature.estimates?.groomed || {}); }
 function renderJira(feature) {
   return DISPLAY_ROLES.map((role) => {
-    const points = formatNumber(feature.jiraPoints?.[role]);
-    const count = feature.jiraEstimatedCounts?.[role];
-    if (!Number.isInteger(count)) return renderRoleLine(role, feature.jiraPoints?.[role]);
-    return `<div class="role-line" title="${ROLE_LABELS[role]}: ${points} SP, оценено задач — ${count}">
-      <span class="role-name">${ROLE_LABELS[role]}</span><b class="role-value">${points} / ${count}</b>
+    const total = formatNumber(feature.jiraPoints?.[role]);
+    if (!state.showFact) return renderRoleLine(role, feature.jiraPoints?.[role]);
+    const completed = feature.jiraCompleted?.[role] ??
+      (feature.jiraFact ? Object.values(feature.jiraFact).reduce((sum, sprint) => sum + Number(sprint[role]?.storyPoints || 0), 0) : null);
+    const done = completed === null ? '—' : formatNumber(completed);
+    return `<div class="role-line" title="${ROLE_LABELS[role]} · выполнено ${done} SP из ${total} SP">
+      <span class="role-name">${ROLE_LABELS[role]}</span><b class="role-value">${done}/${total}</b>
     </div>`;
   }).join('');
 }
 function renderSprintCell(feature, sprint) { const phase = feature.research === sprint.id ? 'research' : feature.pbr === sprint.id ? 'pbr' : ''; const plans = phase ? '' : '<div class="plan-stack">' + DISPLAY_ROLES.map((role) => renderPlanSelect(feature, sprint.id, role)).join('') + '</div>'; const phaseControl = '<select class="phase-select ' + (phase ? `is-${phase}` : '') + '" data-phase="' + feature.id + '|' + sprint.id + '" aria-label="Этап в ' + sprint.date + '"><option value="">—</option><option value="research" ' + (phase === 'research' ? 'selected' : '') + '>Research</option><option value="pbr" ' + (phase === 'pbr' ? 'selected' : '') + '>PBR</option></select>'; const hasFact = !phase && DISPLAY_ROLES.some((role) => factRecord(feature, sprint.id, role)); const facts = state.showFact && hasFact ? '<div class="fact-stack">' + DISPLAY_ROLES.map((role) => { const fact = factRecord(feature, sprint.id, role); return '<div class="fact-value ' + (!fact ? 'empty' : '') + '">' + (!fact ? '' : formatNumber(fact.storyPoints) + ' / ' + fact.percent + '%') + '</div>'; }).join('') + '</div><span class="fact-caption">факт</span>' : ''; return '<div class="sprint-cell">' + plans + facts + phaseControl + '</div>'; }
 function renderStatusSelect(feature) { const options = ['idea', 'research', 'estimated', 'planned', 'done', 'hold'].map((status) => '<option value="' + status + '" ' + (feature.status === status ? 'selected' : '') + '>' + statusLabel(status) + '</option>').join(''); return '<select class="status-select ' + feature.status + '" data-status="' + feature.id + '" aria-label="Статус задачи">' + options + '</select>'; }
 function renderFeature(feature) { const confluence = feature.confluence && !String(feature.confluence).includes('pageId=1274743602') ? feature.confluence : ''; const abLink = feature.abLink && !String(feature.abLink).includes('pageId=1274743602') ? feature.abLink : ''; return '<div class="gantt-row" draggable="true" data-id="' + feature.id + '"><div class="feature-cell"><span class="drag-grip" aria-label="Перетащить">⠿</span><div class="feature-copy"><div class="feature-title">' + (confluence ? '<a href="' + confluence + '" target="_blank" rel="noopener">' + feature.title + '</a>' : feature.title) + '</div><div class="feature-sub">' + renderTags(feature) + '</div>' + (feature.abTestName && abLink ? '<a class="ab-link" href="' + abLink + '" target="_blank" rel="noopener">' + feature.abTestName + '</a>' : feature.abTestName ? '<span class="ab-link">' + feature.abTestName + '</span>' : '') + '</div></div><div class="status-cell">' + renderStatusSelect(feature) + '</div><div class="estimate-cell">' + renderPrimaryEstimateBlock(feature) + '</div><div class="jira-cell">' + renderJira(feature) + '</div>' + SPRINTS.map((sprint) => renderSprintCell(feature, sprint)).join('') + '</div>'; }
-function renderGrid() { const features = visibleFeatures(); const content = features.length ? features.map(renderFeature).join('') : '<div class="empty-state"><strong>Ничего не нашли</strong>Попробуй изменить фильтр или добавить новую задачу.</div>'; document.querySelector('#ganttGrid').className = `gantt-grid ${state.showFact ? 'fact-mode' : ''}`; document.querySelector('#ganttGrid').innerHTML = renderHeader() + content; attachHandlers(); }
+function renderGrid() { plannerToday = PLANNER_DATE_FORMAT.format(new Date()); const features = visibleFeatures(); const content = features.length ? features.map(renderFeature).join('') : '<div class="empty-state"><strong>Ничего не нашли</strong>Попробуй изменить фильтр или добавить новую задачу.</div>'; document.querySelector('#ganttGrid').className = `gantt-grid ${state.showFact ? 'fact-mode' : ''}`; document.querySelector('#ganttGrid').innerHTML = renderHeader() + content; attachHandlers(); }
 function render() { renderGrid(); }
 window.applySharedFeatures = (features) => { state.features = (features || []).map(normalizeFeature); state.features.forEach(refreshResearchBrief); persist(); render(); };
 function showToast(message) { const toast = document.querySelector('#toast'); toast.textContent = message; toast.classList.add('is-visible'); clearTimeout(showToast.timer); showToast.timer = setTimeout(() => toast.classList.remove('is-visible'), 2800); }
@@ -670,7 +698,12 @@ async function saveFeature(event) {
 }
 function sanitizeHtml(html) { return String(html || '').replace(/<script[\s\S]*?>[\s\S]*?<\/script>/gi, '').replace(/\son\w+="[^"]*"/gi, ''); }
 function insertAtCursor(html) { document.querySelector('#descriptionEditor').focus(); document.execCommand('insertHTML', false, html); }
-function attachHandlers() { document.querySelectorAll('.gantt-row').forEach((row) => { row.addEventListener('dragstart', () => { state.draggedId = row.dataset.id; row.classList.add('dragging'); }); row.addEventListener('dragend', () => row.classList.remove('dragging')); row.addEventListener('dragover', (event) => event.preventDefault()); row.addEventListener('drop', (event) => { event.preventDefault(); const sourceIndex = state.features.findIndex((feature) => feature.id === state.draggedId); const targetIndex = state.features.findIndex((feature) => feature.id === row.dataset.id); if (sourceIndex < 0 || targetIndex < 0 || sourceIndex === targetIndex) return; const [source] = state.features.splice(sourceIndex, 1); state.features.splice(targetIndex, 0, source); persist(); render(); showToast('Порядок обновлён.'); }); row.addEventListener('click', (event) => { if (event.target.closest('a,select,button,input,label')) return; openModal(state.features.find((feature) => feature.id === row.dataset.id)); }); }); document.querySelectorAll('[data-status]').forEach((select) => select.addEventListener('change', (event) => { const feature = state.features.find((item) => item.id === event.target.dataset.status); if (!feature) return; feature.status = event.target.value; if (feature.status === 'hold') { const index = state.features.indexOf(feature); if (index >= 0) { state.features.splice(index, 1); state.features.push(feature); } } persist(); render(); showToast(feature.status === 'hold' ? 'Задача перенесена в конец списка.' : 'Статус обновлён.'); })); document.querySelectorAll('[data-primary]').forEach((select) => select.addEventListener('change', (event) => { const [featureId, role] = event.target.dataset.primary.split('|'); const feature = state.features.find((item) => item.id === featureId); if (!feature) return; feature.estimates = { ...(feature.estimates || {}), primary: { ...(feature.estimates?.primary || {}), [role]: Number(event.target.value || 0) } }; persist(); render(); showToast(`Первичная оценка ${ROLE_LABELS[role]} обновлена.`); })); document.querySelectorAll('[data-plan]').forEach((select) => select.addEventListener('change', (event) => { const [featureId, sprintId, role] = event.target.dataset.plan.split('|'); const feature = state.features.find((item) => item.id === featureId); const value = Number(event.target.value); const remaining = estimateFor(feature, role) - sumPlan(feature, role, sprintId); if (value > remaining && !feature.allowOverplan) { event.target.value = feature.plan[sprintId][role] || 0; showToast(`${ROLE_LABELS[role]}: доступно ещё ${formatNumber(Math.max(0, remaining))} спринта.`); return; } feature.plan[sprintId][role] = value; refreshResearchBrief(feature); persist(); render(); if (value > remaining) showToast('План превышает оценку: старую ячейку нужно обнулить вручную.'); })); document.querySelectorAll('[data-phase]').forEach((select) => select.addEventListener('change', (event) => { const [featureId, sprintId] = event.target.dataset.phase.split('|'); const feature = state.features.find((item) => item.id === featureId); const phase = event.target.value; if (phase === 'research') { feature.research = sprintId; feature.pbr = ''; } else if (phase === 'pbr') { feature.pbr = sprintId; feature.research = ''; } else { if (feature.research === sprintId) feature.research = ''; if (feature.pbr === sprintId) feature.pbr = ''; } refreshResearchBrief(feature); persist(); render(); })); }
+function attachHandlers() { document.querySelectorAll('.gantt-row').forEach((row) => { row.addEventListener('dragstart', () => { state.draggedId = row.dataset.id; row.classList.add('dragging'); }); row.addEventListener('dragend', () => row.classList.remove('dragging')); row.addEventListener('dragover', (event) => event.preventDefault()); row.addEventListener('drop', (event) => { event.preventDefault(); const sourceIndex = state.features.findIndex((feature) => feature.id === state.draggedId); const targetIndex = state.features.findIndex((feature) => feature.id === row.dataset.id); if (sourceIndex < 0 || targetIndex < 0 || sourceIndex === targetIndex) return; const [source] = state.features.splice(sourceIndex, 1); state.features.splice(targetIndex, 0, source); persist(); render(); showToast('Порядок обновлён.'); }); row.addEventListener('click', (event) => { if (event.target.closest('a,select,button,input,label')) return; openModal(state.features.find((feature) => feature.id === row.dataset.id)); }); }); document.querySelectorAll('[data-status]').forEach((select) => select.addEventListener('change', (event) => { const feature = state.features.find((item) => item.id === event.target.dataset.status); if (!feature) return; feature.status = event.target.value; if (feature.status === 'hold') { const index = state.features.indexOf(feature); if (index >= 0) { state.features.splice(index, 1); state.features.push(feature); } } persist(); render(); showToast(feature.status === 'hold' ? 'Задача перенесена в конец списка.' : 'Статус обновлён.'); })); document.querySelectorAll('[data-primary]').forEach((select) => select.addEventListener('change', (event) => { const [featureId, role] = event.target.dataset.primary.split('|'); const feature = state.features.find((item) => item.id === featureId); if (!feature) return; feature.estimates = { ...(feature.estimates || {}), primary: { ...(feature.estimates?.primary || {}), [role]: Number(event.target.value || 0) } }; persist(); render(); showToast(`Первичная оценка ${ROLE_LABELS[role]} обновлена.`); })); document.querySelectorAll('[data-plan]').forEach((select) => select.addEventListener('change', (event) => { const [featureId, sprintId, role] = event.target.dataset.plan.split('|'); const feature = state.features.find((item) => item.id === featureId); const value = Number(event.target.value);
+    if (event.target.dataset.planUnit === 'sp') {
+      saveStoryPointPlan(feature, SPRINTS.find((sprint) => sprint.id === sprintId), role, value);
+      return;
+    }
+     const remaining = estimateFor(feature, role) - sumPlan(feature, role, sprintId); if (value > remaining && !feature.allowOverplan) { event.target.value = feature.plan[sprintId][role] || 0; showToast(`${ROLE_LABELS[role]}: доступно ещё ${formatNumber(Math.max(0, remaining))} спринта.`); return; } feature.plan[sprintId][role] = value; refreshResearchBrief(feature); persist(); render(); if (value > remaining) showToast('План превышает оценку: старую ячейку нужно обнулить вручную.'); })); document.querySelectorAll('[data-phase]').forEach((select) => select.addEventListener('change', (event) => { const [featureId, sprintId] = event.target.dataset.phase.split('|'); const feature = state.features.find((item) => item.id === featureId); const phase = event.target.value; if (phase === 'research') { feature.research = sprintId; feature.pbr = ''; } else if (phase === 'pbr') { feature.pbr = sprintId; feature.research = ''; } else { if (feature.research === sprintId) feature.research = ''; if (feature.pbr === sprintId) feature.pbr = ''; } refreshResearchBrief(feature); persist(); render(); })); }
 function reorderEstimateFields() { const boxes = { primary: document.querySelector('.estimate-box:not(.groomed):not(.jira-box)'), groomed: document.querySelector('.estimate-box.groomed'), jira: document.querySelector('.estimate-box.jira-box') }; DISPLAY_ROLES.forEach((role) => { Object.entries(boxes).forEach(([prefix, box]) => { const input = box?.querySelector('#' + prefix + role.charAt(0).toUpperCase() + role.slice(1)); const label = input?.closest('label'); if (label) box.append(label); }); }); }
 const openModalWithRoleOrder = openModal;
 openModal = function (feature = null) { reorderEstimateFields(); openModalWithRoleOrder(feature); };
@@ -852,10 +885,34 @@ effectiveValue = function effectiveValueWithResearch(feature, sprintId, role) {
     const actual = factRecord(feature, sprintId, role)?.storyPoints ?? research;
     return capacity ? actual / capacity : 0;
   }
+  const plannedPoints = feature.planStoryPoints?.[sprintId]?.[role];
+  if (plannedPoints !== undefined) {
+    const capacity = sprintCapacityPoints(SPRINTS.find((sprint) => sprint.id === sprintId), role);
+    return capacity ? plannedPoints / capacity : 0;
+  }
   const development = isResearchTask(feature) ? 0 : Number(feature.plan?.[sprintId]?.[role] || 0);
   return development + research;
 };
-renderPlanSelect = function renderPlanSelectWithResearch(feature, sprintId, role) { const value = Number(feature.plan?.[sprintId]?.[role] || 0); const research = researchPointsForCell(feature, sprintId, role); const options = planOptions(feature, sprintId, role).map(({ value: option, disabled, label }) => `<option value="${option}" ${option === value ? 'selected' : ''} ${disabled ? 'disabled' : ''}>${label}</option>`).join(''); const display = planDisplayLabel(value, research); return `<select class="plan-select ${value > 0 || research > 0 ? 'is-filled has-research' : ''}" data-plan="${feature.id}|${sprintId}|${role}" aria-label="${ROLE_LABELS[role]}: ${display}">${options}</select>`; };
+function renderStoryPointPlan(feature, sprint, role, current) {
+  const savedPoints = feature.planStoryPoints?.[sprint.id]?.[role];
+  if (!isFutureSprint(sprint)) {
+    return `<div class="plan-select${savedPoints ? ' is-filled' : ''}" aria-label="${ROLE_LABELS[role]}: ${formatNumber(savedPoints)} SP">${formatNumber(savedPoints)} SP</div>`;
+  }
+  const limit = storyPointPlanLimit(feature, sprint.id, role);
+  const values = Array.from({ length: Math.floor(limit) + 1 }, (_, value) => value);
+  if (!values.includes(limit)) values.push(limit);
+  if (savedPoints !== undefined && !values.includes(savedPoints)) values.push(savedPoints);
+  const selected = savedPoints ?? (current > 0 ? 'legacy' : 0);
+  const legacy = selected === 'legacy' ? `<option selected disabled>${formatNumber(current)} спр.</option>` : '';
+  const options = values.map((value) => `<option value="${value}" ${value === selected ? 'selected' : ''}>${formatNumber(value)} SP</option>`).join('');
+  return `<select class="plan-select${(savedPoints ?? current) ? ' is-filled' : ''}" data-plan="${feature.id}|${sprint.id}|${role}" data-plan-unit="sp" aria-label="${ROLE_LABELS[role]} · Story Points">${legacy}${options}</select>`;
+}
+renderPlanSelect = function renderPlanSelectWithResearch(feature, sprintId, role) { const value = Number(feature.plan?.[sprintId]?.[role] || 0);
+  const sprint = SPRINTS.find((item) => item.id === sprintId);
+  if (feature.planStoryPoints?.[sprintId]?.[role] !== undefined || (isFutureSprint(sprint) && Number(feature.jiraPoints?.[role]) > 0)) {
+    return renderStoryPointPlan(feature, sprint, role, value);
+  }
+  const research = researchPointsForCell(feature, sprintId, role); const options = planOptions(feature, sprintId, role).map(({ value: option, disabled, label }) => `<option value="${option}" ${option === value ? 'selected' : ''} ${disabled ? 'disabled' : ''}>${label}</option>`).join(''); const display = planDisplayLabel(value, research); return `<select class="plan-select ${value > 0 || research > 0 ? 'is-filled has-research' : ''}" data-plan="${feature.id}|${sprintId}|${role}" aria-label="${ROLE_LABELS[role]}: ${display}">${options}</select>`; };
 renderSprintCell = function renderSprintCellWithResearch(feature, sprint) {
   const pbr = feature.pbr === sprint.id;
   const researchPhase = feature.research === sprint.id;
@@ -868,14 +925,15 @@ renderSprintCell = function renderSprintCellWithResearch(feature, sprint) {
       const capacity = sprintCapacityPoints(sprint, role);
       const percent = capacity ? Math.round(points / capacity * 100) : 0;
       const tooltip = hasActual ? `${formatNumber(points)} SP · ${percent}%` : 'Факт из Jira пока не загружен';
-      const researchLabel = research ? (points === research ? ' (R)' : ` (R=${formatNumber(research)})`) : '';
-      const value = hasActual ? `<b class="fact-points">${formatNumber(points)} <small>SP${researchLabel}</small></b>` : '<span class="fact-points">—</span>';
-      return `<div class="fact-value${points ? '' : ' fact-zero'}" data-fact-role="${role}" title="${ROLE_LABELS[role]} · ${tooltip}">
-        <span class="fact-role">${ROLE_LABELS[role]}</span>${value}
-      </div>`;
+      const development = Math.max(0, points - research);
+      const value = hasActual ? `<b class="fact-points">${formatNumber(development)} SP</b>` : '<span class="fact-points">—</span>';
+      const researchValue = research ? `<span class="fact-research" title="Research · ${formatNumber(research)} SP">R ${formatNumber(research)} SP</span>` : '';
+      return `<div class="fact-value${points ? '' : ' fact-zero'}" data-fact-role="${role}" title="${ROLE_LABELS[role]} · ${tooltip}">${development || !research ? value : ''}${researchValue}</div>`;
     }).join('');
-    const phase = pbr ? '<span class="phase-select is-pbr">PBR</span>' : '';
-    return `<div class="sprint-cell" data-fact-sprint="${sprint.id}"><div class="fact-stack">${facts}</div>${phase}</div>`;
+    const pbrBadge = pbr ? '<span class="phase-select is-pbr">PBR</span>' : '';
+    const researchBadge = researchPhase && !DISPLAY_ROLES.some((role) => researchPointsForCell(feature, sprint.id, role)) ?
+      '<span class="phase-select is-research" title="Research отмечен в плане">Research</span>' : '';
+    return `<div class="sprint-cell" data-fact-sprint="${sprint.id}"><div class="fact-stack">${facts}</div>${pbrBadge}${researchBadge}</div>`;
   }
   const phase = pbr ? 'pbr' : researchPhase ? 'research' : '';
   const plans = phase ? '' : `<div class="plan-stack">${DISPLAY_ROLES.map((role) => renderPlanSelect(feature, sprint.id, role)).join('')}</div>`;
@@ -898,6 +956,6 @@ setInterval(() => void hydrateExternalSync(), 7 * 24 * 60 * 60 * 1000);
       pollMs: 10000,
     };
   </script>
-  <script src="shared-collaboration.js?v=20261221-fact-roles"></script>
+  <script src="shared-collaboration.js?v=20261221-sp-planning"></script>
   </body>
 </html>

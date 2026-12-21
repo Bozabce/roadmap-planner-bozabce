@@ -446,6 +446,8 @@ async function jiraFields() {
 const JIRA_ROLES = { front: 'front', frontend: 'front', back: 'back', backend: 'back', qa: 'qa' };
 
 function jiraIssueRole(fields) {
+  const researchRole = researchRoleFromSummary(fields.summary);
+  if (researchRole) return researchRole;
   const prefix = String(fields.summary || '').match(/^\s*\[\s*(frontend|front|backend|back|qa)\b/i);
   if (prefix) return JIRA_ROLES[prefix[1].toLowerCase()];
   const labels = new Set((fields.labels || []).map((label) => JIRA_ROLES[String(label).toLowerCase()]).filter(Boolean));
@@ -457,7 +459,6 @@ const JIRA_FACT_DATE = new Intl.DateTimeFormat('sv-SE', {
 });
 const JIRA_REVIEW_STATUS = /^(?:review|(?:in )?code review(?: in progress)?|код ревью|на ревью|ревью)$/iu;
 const JIRA_RELEASE_STATUS = /^(?:ready (?:for|to) (?:deploy|release)|готов(?:о|а)? к релизу)$/iu;
-const JIRA_RESEARCH_PREFIX = /^\s*\[?\s*(?:front(?:end)?|back(?:end)?|qa)[\s_-]*(?:research|reserch|ресерч|исследование)\b/iu;
 
 function firstJiraFactTransition(issue, role) {
   const { changelog } = issue;
@@ -482,21 +483,24 @@ function firstJiraFactTransition(issue, role) {
   return Number.isFinite(first) ? JIRA_FACT_DATE.format(first) : '';
 }
 
-function addJiraFact(fact, issue, role, estimate) {
+function addJiraFact(fact, completed, issue, role, estimate) {
   if (estimate === 0) return;
   const date = firstJiraFactTransition(issue, role);
+  if (!date) return;
+  completed[role] += estimate;
   const sprint = Object.entries(PLANNER_SPRINT_RANGES).find(([, [start, end]]) => start <= date && date <= end);
   if (!sprint) return;
   const roles = (fact[sprint[0]] ??= {});
   const bucket = (roles[role] ??= { storyPoints: 0, researchPoints: 0 });
   bucket.storyPoints += estimate;
-  if (JIRA_RESEARCH_PREFIX.test(issue.fields.summary || '')) bucket.researchPoints += estimate;
+  if (researchRoleFromSummary(issue.fields.summary)) bucket.researchPoints += estimate;
 }
 
 async function jiraEpicTotals(epicKey, storyPointsField) {
   const points = { front: 0, back: 0, qa: 0 };
   const counts = { front: 0, back: 0, qa: 0 };
   const jiraFact = {};
+  const completed = { front: 0, back: 0, qa: 0 };
   const seen = new Set();
   let foundEpic = false;
   let startAt = 0;
@@ -529,7 +533,7 @@ async function jiraEpicTotals(epicKey, storyPointsField) {
       if (role && !cancelled && typeof estimate === 'number' && Number.isFinite(estimate) && estimate >= 0) {
         points[role] += estimate;
         counts[role] += 1;
-        addJiraFact(jiraFact, issue, role, estimate);
+        addJiraFact(jiraFact, completed, issue, role, estimate);
       }
     }
     startAt += page.issues.length;
@@ -542,6 +546,7 @@ async function jiraEpicTotals(epicKey, storyPointsField) {
     back_count: counts.back,
     qa_count: counts.qa,
     jira_fact: jiraFact,
+    jira_completed: completed,
   };
 }
 
@@ -594,9 +599,10 @@ async function jiraSearchEpicChildren(epicKey) {
 }
 
 function researchRoleFromSummary(summary) {
-  const match = String(summary || '').match(/^\s*[\[(]?\s*(front|back|qa|quality\s+assurance)\s*(?:research|reserch|ресерч|исследован(?:ие|ия|ий)?)\b/iu);
+  const match = String(summary || '').match(/^\s*[\[(]?\s*(front(?:end)?|back(?:end)?|qa|quality\s+assurance)[\])\s_\p{Pd}]*(?:research|reserch|ресерч|исследован(?:ие|ия|ий)?)(?![\p{L}\p{N}])/iu);
   if (!match) return '';
-  return match[1].toLowerCase().startsWith('quality') ? 'qa' : match[1].toLowerCase();
+  const role = match[1].toLowerCase();
+  return role.startsWith('quality') ? 'qa' : JIRA_ROLES[role];
 }
 
 function numericStoryPoints(value) {

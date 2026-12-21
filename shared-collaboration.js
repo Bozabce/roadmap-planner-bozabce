@@ -167,10 +167,10 @@ window.addEventListener('planroom:owner-ready', ({ detail }) => {
     const [rows, guestRows] = await Promise.all([
       request(`/${tasksTable}?select=id,payload,position,updated_at&order=position.asc,id.asc`),
       request(`/${guestEstimatesTable}?select=task_id,back,front,qa,updated_at&order=updated_at.desc`),
-      request(`/${jiraTotalsTable}?select=epic_key,front,back,qa,front_count,back_count,qa_count,jira_fact`).then((totals) => {
-        jiraTotals = new Map(totals.map(({ epic_key, front, back, qa, front_count, back_count, qa_count, jira_fact }) => [
+      request(`/${jiraTotalsTable}?select=epic_key,front,back,qa,front_count,back_count,qa_count,jira_fact,jira_completed`).then((totals) => {
+        jiraTotals = new Map(totals.map(({ epic_key, front, back, qa, front_count, back_count, qa_count, jira_fact, jira_completed }) => [
           epic_key,
-          { jiraPoints: { front, back, qa }, jiraEstimatedCounts: { front: front_count, back: back_count, qa: qa_count }, jiraFact: jira_fact },
+          { jiraPoints: { front, back, qa }, jiraEstimatedCounts: { front: front_count, back: back_count, qa: qa_count }, jiraFact: jira_fact, jiraCompleted: jira_completed },
         ]));
       }).catch((error) => console.warn('Не удалось прочитать оценки Jira', error)),
     ]);
@@ -208,6 +208,10 @@ window.addEventListener('planroom:owner-ready', ({ detail }) => {
         if (!result.totals.every(({ jira_fact }) => jira_fact && typeof jira_fact === 'object' && !Array.isArray(jira_fact))) {
           throw new Error('Сервер интеграции не вернул факт по спринтам');
         }
+        if (!result.totals.every(({ jira_completed }) => jira_completed &&
+          ['front', 'back', 'qa'].every((role) => Number.isFinite(jira_completed[role])))) {
+          throw new Error('Сервер интеграции не вернул выполненные Story Points');
+        }
         totals.push(...result.totals);
         errorCount += result.errors.length;
       }
@@ -232,11 +236,30 @@ window.addEventListener('planroom:owner-ready', ({ detail }) => {
 
   async function pushLocal({ quiet = false } = {}) {
     if (!configured || !isOwner || syncInFlight) return;
-    syncInFlight = true; localDirty = false; setStatus('Сохраняю…', 'busy');
-    try { await request(`/${tasksTable}?on_conflict=id`, { method: 'POST', headers: { Prefer: 'resolution=merge-duplicates,return=minimal' }, body: JSON.stringify(localRows()) }); localStorage.setItem('planroom-remote-initialized-v2', '1'); lastRemoteSignature = ''; if (!quiet) setStatus('Общие данные обновлены'); }
-    catch (error) { localDirty = true; setStatus(`Ошибка сохранения: ${error.message}`, 'error'); showToastSafe('Не удалось сохранить изменения владельца.'); }
-    finally { syncInFlight = false; }
+    syncInFlight = true;
+    localDirty = false;
+    let saved = false;
+    setStatus('Сохраняю…', 'busy');
+    try {
+      await request(`/${tasksTable}?on_conflict=id`, {
+        method: 'POST',
+        headers: { Prefer: 'resolution=merge-duplicates,return=minimal' },
+        body: JSON.stringify(localRows()),
+      });
+      saved = true;
+      localStorage.setItem('planroom-remote-initialized-v2', '1');
+      lastRemoteSignature = '';
+      if (!quiet) setStatus('Общие данные обновлены');
+    } catch (error) {
+      localDirty = true;
+      setStatus(`Ошибка сохранения: ${error.message}`, 'error');
+      showToastSafe('Не удалось сохранить изменения владельца.');
+    } finally {
+      syncInFlight = false;
+      if (saved && localDirty) void pushLocal({ quiet });
+    }
   }
+
   async function deleteSharedFeature(feature) {
     if (!isOwner) throw new Error('Удалять задачи может только владелец планировщика.');
     let bridgeResult = null;
