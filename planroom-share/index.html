@@ -99,7 +99,7 @@ body{font-size:14px}
 .plan-stack{gap:4px}
 .plan-stack .plan-role{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:4px;align-items:stretch}
 .plan-role .plan-select{width:100%;min-width:0;height:22px;min-height:22px;padding:0 12px 0 2px;background-position:right 7px center,right 3px center}
-.plan-role .plan-sp{background-color:#f0f6fe;border-color:#d7e4f4;color:#3e6188}
+.plan-role .plan-select:not(.is-filled):not(.jira-taken){background-color:#f4f6f3}
 .plan-role .plan-sp[disabled]{opacity:.6}
 .plan-role .plan-static{display:grid;place-items:center;padding:0;background-image:none;cursor:default}
 .plan-role .jira-taken{background:#edf0ee;border-color:#e0e6e1;color:#5d6b64}
@@ -928,13 +928,13 @@ function renderStoryPointPlan(feature, sprint, role, editable) {
   }
   const selected = Number(feature.planStoryPoints?.[sprint.id]?.[role] || 0);
   if (!selected && !Number(feature.jiraPoints?.[role])) {
-    return `<span class="plan-select plan-static plan-sp" title="${ROLE_LABELS[role]} · ожидает оценки в Jira">SP</span>`;
+    return `<span class="plan-select plan-static plan-sp" title="${ROLE_LABELS[role]} · ожидает оценки в Jira">—</span>`;
   }
   const limit = storyPointPlanLimit(feature, sprint.id, role);
   const values = Array.from({ length: Math.floor(limit) + 1 }, (_, value) => value);
   if (!values.includes(limit)) values.push(limit);
   if (!values.includes(selected)) values.push(selected);
-  const options = values.map((value) => `<option value="${value}" ${value === selected ? 'selected' : ''}>${value ? formatNumber(value) : 'SP'}</option>`).join('');
+  const options = values.map((value) => `<option value="${value}" ${value === selected ? 'selected' : ''}>${value ? formatNumber(value) : '—'}</option>`).join('');
   return `<select class="plan-select plan-sp${selected ? ' is-filled' : ''}" data-plan="${feature.id}|${sprint.id}|${role}" data-plan-unit="sp" aria-label="${ROLE_LABELS[role]} · план в Story Points" title="Доступно ${formatNumber(limit)} SP">${options}</select>`;
 }
 renderPlanSelect = function renderPlanSelectWithResearch(feature, sprintId, role, editable) {
@@ -949,7 +949,7 @@ renderPlanSelect = function renderPlanSelectWithResearch(feature, sprintId, role
     const unavailable = value > maximum && value !== current;
     return `<option value="${value}" ${value === current ? 'selected' : ''} ${unavailable ? 'disabled' : ''}>${planDisplayLabel(value, research)}</option>`;
   }).join('');
-  return `<select class="plan-select${current || research ? ' is-filled' : ''}${research ? ' has-research' : ''}" data-plan="${feature.id}|${sprintId}|${role}" aria-label="${ROLE_LABELS[role]} · первичный план" title="Доступно по первичной оценке: ${formatNumber(remaining)}">${options}</select>`;
+  return `<select class="plan-select${current ? ' is-filled' : ''}" data-plan="${feature.id}|${sprintId}|${role}" aria-label="${ROLE_LABELS[role]} · первичный план" title="Доступно по первичной оценке: ${formatNumber(remaining)}">${options}</select>`;
 };
 renderSprintCell = function renderSprintCellWithResearch(feature, sprint) {
   const pbr = feature.pbr === sprint.id;
@@ -1000,6 +1000,6 @@ setInterval(() => void hydrateExternalSync(), 7 * 24 * 60 * 60 * 1000);
       pollMs: 10000,
     };
   </script>
-  <script src="../shared-collaboration.js?v=20261222-three-rows"></script>
+  <script src="../shared-collaboration.js?v=20261222-plan-colors"></script>
   </body>
 </html>
