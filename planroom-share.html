@@ -97,14 +97,12 @@ body{font-size:14px}
 .estimate-cell .role-line,.jira-cell .role-line{min-height:22px;align-items:center}
 .sprint-cell{padding:10px 6px 7px}
 .plan-stack{gap:4px}
-.plan-stack .plan-role{display:grid;gap:2px}
-.plan-primary-line{display:grid;grid-template-columns:minmax(0,1fr);gap:3px}
-.plan-primary-line.has-taken{grid-template-columns:minmax(0,1fr) auto}
-.plan-role .plan-select{height:19px;min-height:19px;padding:0 15px 0 3px;background-position:right 8px center,right 4px center}
+.plan-stack .plan-role{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:4px;align-items:stretch}
+.plan-role .plan-select{width:100%;min-width:0;height:22px;min-height:22px;padding:0 12px 0 2px;background-position:right 7px center,right 3px center}
 .plan-role .plan-sp{background-color:#f0f6fe;border-color:#d7e4f4;color:#3e6188}
 .plan-role .plan-sp[disabled]{opacity:.6}
-.plan-role span.plan-sp{display:grid;place-items:center;padding:0;background-image:none;cursor:default}
-.jira-taken{display:grid;place-items:center;min-width:20px;padding:0 4px;border-radius:4px;background:#edf0ee;color:#5d6b64;font:10px 'DM Mono',monospace}
+.plan-role .plan-static{display:grid;place-items:center;padding:0;background-image:none;cursor:default}
+.plan-role .jira-taken{background:#edf0ee;border-color:#e0e6e1;color:#5d6b64}
 .plan-select{min-height:22px}
 .phase-select{width:100%;height:20px;margin-top:4px;border:1px solid #e0e6e1;border-radius:4px;padding:0 21px 0 4px;background-color:#fff;color:#77837e;text-align:center;font:10px 'DM Mono',monospace;appearance:none;cursor:pointer;background-image:linear-gradient(45deg,transparent 50%,#7e8b87 50%),linear-gradient(135deg,#7e8b87 50%,transparent 50%);background-position:calc(100% - 11px) 8px,calc(100% - 7px) 8px;background-size:4px 4px,4px 4px;background-repeat:no-repeat}
 .phase-select:focus,.phase-select:hover{outline:0;border-color:#87c9a6;background-color:#edf8ef}
@@ -437,19 +435,18 @@ function statusLabel(status) { return { idea: 'Идея', research: 'Рисер�
 function trackLabel(track) { return { simulators: 'Тренажёры', 'self-learning': 'Self-Lerning', pure: 'Pure', marketplace: 'Marketplace', trainers: 'Статистика' }[track] || track; }
 function visibleFeatures() { const query = state.query.trim().toLowerCase(); return state.features.filter((feature) => (state.track === 'all' || feature.track === state.track) && (state.status === 'all' || feature.status === state.status) && (!query || `${feature.title} ${feature.abTestName} ${feature.jiraKey}`.toLowerCase().includes(query))); }
 function estimateFor(feature, role) { return Number(feature.estimates.groomed?.[role] || feature.estimates.primary?.[role] || 0); }
-function canPlanSprintPoints(sprint) {
-  return sprint.endDate >= plannerToday;
-}
 function jiraTakenInSprint(feature, sprintId, role) {
   return Number(feature.jiraTaken?.[sprintId]?.[role] ?? feature.jiraFact?.[sprintId]?.[role]?.storyPoints ?? 0);
 }
-function hasJiraPlan(feature) {
-  return ROLES.some((role) => Number(feature.jiraPoints?.[role]) > 0) ||
-    Object.values(feature.planStoryPoints || {}).some((allocation) => Object.values(allocation).some((points) => Number(points) > 0));
+function canEditSprintPlan(feature, sprint, role) {
+  return sprint.startDate > plannerToday && jiraTakenInSprint(feature, sprint.id, role) === 0;
+}
+function sprintPointLoad(feature, sprint, role) {
+  if (!canEditSprintPlan(feature, sprint, role)) return jiraTakenInSprint(feature, sprint.id, role);
+  return Number(feature.planStoryPoints?.[sprint.id]?.[role] || 0);
 }
 function useSprintPoints(sprint) {
-  return state.showFact || state.features.some((feature) => ROLES.some((role) =>
-    jiraTakenInSprint(feature, sprint.id, role) > 0 || Number(feature.planStoryPoints?.[sprint.id]?.[role]) > 0));
+  return state.showFact || state.features.some((feature) => ROLES.some((role) => sprintPointLoad(feature, sprint, role) > 0));
 }
 function primaryPlanLimit(feature, sprintId, role) {
   const estimate = feature.estimates.primary?.[role] || estimateFor(feature, role);
@@ -462,7 +459,7 @@ function storyPointPlanLimit(feature, sprintId, role) {
 }
 function saveStoryPointPlan(feature, sprint, role, value) {
   const limit = storyPointPlanLimit(feature, sprint.id, role);
-  if (!canPlanSprintPoints(sprint) || !Number.isFinite(value) || value < 0 || value > limit) {
+  if (!canEditSprintPlan(feature, sprint, role) || !Number.isFinite(value) || value < 0 || value > limit) {
     showToast(`${ROLE_LABELS[role]} · доступно ${formatNumber(limit)} SP.`);
     render();
     return;
@@ -738,8 +735,10 @@ async function saveFeature(event) {
 function sanitizeHtml(html) { return String(html || '').replace(/<script[\s\S]*?>[\s\S]*?<\/script>/gi, '').replace(/\son\w+="[^"]*"/gi, ''); }
 function insertAtCursor(html) { document.querySelector('#descriptionEditor').focus(); document.execCommand('insertHTML', false, html); }
 function attachHandlers() { document.querySelectorAll('.gantt-row').forEach((row) => { row.addEventListener('dragstart', () => { state.draggedId = row.dataset.id; row.classList.add('dragging'); }); row.addEventListener('dragend', () => row.classList.remove('dragging')); row.addEventListener('dragover', (event) => event.preventDefault()); row.addEventListener('drop', (event) => { event.preventDefault(); const sourceIndex = state.features.findIndex((feature) => feature.id === state.draggedId); const targetIndex = state.features.findIndex((feature) => feature.id === row.dataset.id); if (sourceIndex < 0 || targetIndex < 0 || sourceIndex === targetIndex) return; const [source] = state.features.splice(sourceIndex, 1); state.features.splice(targetIndex, 0, source); persist(); render(); showToast('Порядок обновлён.'); }); row.addEventListener('click', (event) => { if (event.target.closest('a,select,button,input,label')) return; openModal(state.features.find((feature) => feature.id === row.dataset.id)); }); }); document.querySelectorAll('[data-status]').forEach((select) => select.addEventListener('change', (event) => { const feature = state.features.find((item) => item.id === event.target.dataset.status); if (!feature) return; feature.status = event.target.value; if (feature.status === 'hold') { const index = state.features.indexOf(feature); if (index >= 0) { state.features.splice(index, 1); state.features.push(feature); } } persist(); render(); showToast(feature.status === 'hold' ? 'Задача перенесена в конец списка.' : 'Статус обновлён.'); })); document.querySelectorAll('[data-primary]').forEach((select) => select.addEventListener('change', (event) => { const [featureId, role] = event.target.dataset.primary.split('|'); const feature = state.features.find((item) => item.id === featureId); if (!feature) return; feature.estimates = { ...(feature.estimates || {}), primary: { ...(feature.estimates?.primary || {}), [role]: Number(event.target.value || 0) } }; persist(); render(); showToast(`Первичная оценка ${ROLE_LABELS[role]} обновлена.`); })); document.querySelectorAll('[data-plan]').forEach((select) => select.addEventListener('change', (event) => { const [featureId, sprintId, role] = event.target.dataset.plan.split('|'); const feature = state.features.find((item) => item.id === featureId); const value = Number(event.target.value);
+    const sprint = SPRINTS.find((item) => item.id === sprintId);
+    if (!feature || !sprint || !canEditSprintPlan(feature, sprint, role)) { render(); return; }
     if (event.target.dataset.planUnit === 'sp') {
-      saveStoryPointPlan(feature, SPRINTS.find((sprint) => sprint.id === sprintId), role, value);
+      saveStoryPointPlan(feature, sprint, role, value);
       return;
     }
      const remaining = primaryPlanLimit(feature, sprintId, role); if (value > remaining && !feature.allowOverplan) { event.target.value = feature.plan[sprintId][role] || 0; showToast(`${ROLE_LABELS[role]}: доступно ещё ${formatNumber(Math.max(0, remaining))} спринта.`); return; } feature.plan[sprintId][role] = value; refreshResearchBrief(feature); persist(); render(); if (value > remaining) showToast('План превышает оценку: старую ячейку нужно обнулить вручную.'); })); document.querySelectorAll('[data-phase]').forEach((select) => select.addEventListener('change', (event) => { const [featureId, sprintId] = event.target.dataset.phase.split('|'); const feature = state.features.find((item) => item.id === featureId); const phase = event.target.value; if (phase === 'research') { feature.research = sprintId; feature.pbr = ''; } else if (phase === 'pbr') { feature.pbr = sprintId; feature.research = ''; } else { if (feature.research === sprintId) feature.research = ''; if (feature.pbr === sprintId) feature.pbr = ''; } refreshResearchBrief(feature); persist(); render(); })); }
@@ -918,17 +917,18 @@ function planDisplayLabel(development, research) { const dev = Number(developmen
 visibleFeatures = function visibleFeaturesWithResearch() { const query = state.query.trim().toLowerCase(); return state.features.filter((feature) => !researchParentFor(feature) && (state.track === 'all' || feature.track === state.track) && (state.status === 'all' || feature.status === state.status) && (!query || `${feature.title} ${feature.abTestName} ${feature.jiraKey}`.toLowerCase().includes(query))); };
 effectiveValue = function effectiveValueWithResearch(feature, sprint, role, inPoints) {
   if (state.showFact) return factRecord(feature, sprint.id, role)?.storyPoints ?? researchPointsForCell(feature, sprint.id, role);
-  if (inPoints) {
-    const planned = Number(feature.planStoryPoints?.[sprint.id]?.[role] || 0);
-    return Math.max(planned, jiraTakenInSprint(feature, sprint.id, role));
-  }
+  if (inPoints) return sprintPointLoad(feature, sprint, role);
   const development = isResearchTask(feature) ? 0 : Number(feature.plan?.[sprint.id]?.[role] || 0);
   return development + researchPointsForCell(feature, sprint.id, role);
 };
-function renderStoryPointPlan(feature, sprint, role) {
+function renderStoryPointPlan(feature, sprint, role, editable) {
+  if (!editable) {
+    const taken = jiraTakenInSprint(feature, sprint.id, role);
+    return `<span class="plan-select plan-static jira-taken" title="${ROLE_LABELS[role]} · взято в спринт по Jira">${taken ? formatNumber(taken) : '—'}</span>`;
+  }
   const selected = Number(feature.planStoryPoints?.[sprint.id]?.[role] || 0);
-  if (!canPlanSprintPoints(sprint) || (!selected && !Number(feature.jiraPoints?.[role]))) {
-    return `<span class="plan-select plan-sp${selected ? ' is-filled' : ''}" title="${ROLE_LABELS[role]} · план в SP">${selected ? formatNumber(selected) : 'SP'}</span>`;
+  if (!selected && !Number(feature.jiraPoints?.[role])) {
+    return `<span class="plan-select plan-static plan-sp" title="${ROLE_LABELS[role]} · ожидает оценки в Jira">SP</span>`;
   }
   const limit = storyPointPlanLimit(feature, sprint.id, role);
   const values = Array.from({ length: Math.floor(limit) + 1 }, (_, value) => value);
@@ -937,9 +937,12 @@ function renderStoryPointPlan(feature, sprint, role) {
   const options = values.map((value) => `<option value="${value}" ${value === selected ? 'selected' : ''}>${value ? formatNumber(value) : 'SP'}</option>`).join('');
   return `<select class="plan-select plan-sp${selected ? ' is-filled' : ''}" data-plan="${feature.id}|${sprint.id}|${role}" data-plan-unit="sp" aria-label="${ROLE_LABELS[role]} · план в Story Points" title="Доступно ${formatNumber(limit)} SP">${options}</select>`;
 }
-renderPlanSelect = function renderPlanSelectWithResearch(feature, sprintId, role) {
+renderPlanSelect = function renderPlanSelectWithResearch(feature, sprintId, role, editable) {
   const current = Number(feature.plan?.[sprintId]?.[role] || 0);
   const research = researchPointsForCell(feature, sprintId, role);
+  if (!editable) {
+    return `<span class="plan-select plan-static${current ? ' is-filled' : ''}" title="${ROLE_LABELS[role]} · первичный план">${current ? formatNumber(current) : '—'}</span>`;
+  }
   const remaining = Math.max(0, primaryPlanLimit(feature, sprintId, role));
   const maximum = feature.allowOverplan ? 5 : remaining;
   const options = ESTIMATE_OPTIONS.map((value) => {
@@ -971,15 +974,13 @@ renderSprintCell = function renderSprintCellWithResearch(feature, sprint) {
     return `<div class="sprint-cell" data-fact-sprint="${sprint.id}"><div class="fact-stack">${facts}</div>${pbrBadge}${researchBadge}</div>`;
   }
   const phase = pbr ? 'pbr' : researchPhase ? 'research' : '';
-  const doublePlan = hasJiraPlan(feature);
-  const entries = phase && !doublePlan ? '' : DISPLAY_ROLES.map((role) => {
-    const taken = jiraTakenInSprint(feature, sprint.id, role);
-    const badge = taken ? `<span class="jira-taken" title="${ROLE_LABELS[role]} · взято в спринт по Jira">${formatNumber(taken)}</span>` : '';
-    const primary = `<div class="plan-primary-line${badge ? ' has-taken' : ''}">${renderPlanSelect(feature, sprint.id, role)}${badge}</div>`;
-    const secondary = doublePlan ? renderStoryPointPlan(feature, sprint, role) : '';
+  const entries = DISPLAY_ROLES.map((role) => {
+    const editable = canEditSprintPlan(feature, sprint, role);
+    const primary = renderPlanSelect(feature, sprint.id, role, editable);
+    const secondary = renderStoryPointPlan(feature, sprint, role, editable);
     return `<div class="plan-role" data-plan-role="${role}">${primary}${secondary}</div>`;
   }).join('');
-  const plans = entries ? `<div class="plan-stack">${entries}</div>` : '';
+  const plans = `<div class="plan-stack">${entries}</div>`;
   const phaseControl = `<select class="phase-select ${phase ? `is-${phase}` : ''}" data-phase="${feature.id}|${sprint.id}" aria-label="Этап в ${sprint.date}">
     <option value="">—</option><option value="research" ${researchPhase && !pbr ? 'selected' : ''}>Research</option>
     <option value="pbr" ${pbr ? 'selected' : ''}>PBR</option></select>`;
@@ -999,6 +1000,6 @@ setInterval(() => void hydrateExternalSync(), 7 * 24 * 60 * 60 * 1000);
       pollMs: 10000,
     };
   </script>
-  <script src="shared-collaboration.js?v=20261222-dual-planning"></script>
+  <script src="shared-collaboration.js?v=20261222-three-rows"></script>
   </body>
 </html>
