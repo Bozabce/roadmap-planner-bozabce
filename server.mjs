@@ -485,8 +485,8 @@ function firstJiraStatusAt(issue, target) {
   return first;
 }
 
-function jiraResearchSprintDate(sprintValue, workStarted, milestone) {
-  const sprints = (Array.isArray(sprintValue) ? sprintValue : [sprintValue]).map((sprint) => {
+function jiraSprintWindows(sprintValue) {
+  return (Array.isArray(sprintValue) ? sprintValue : [sprintValue]).map((sprint) => {
     const timestamp = (key) => Date.parse(typeof sprint === 'string'
       ? sprint.match(new RegExp(`(?:[\\[,]|^)\\s*${key}=([^,\\]]+)`))?.[1]
       : sprint?.[key]);
@@ -495,9 +495,26 @@ function jiraResearchSprintDate(sprintValue, workStarted, milestone) {
       end: timestamp('completeDate') || timestamp('endDate') || Infinity,
     };
   }).filter(({ start }) => Number.isFinite(start));
+}
+
+function jiraResearchSprintDate(sprintValue, workStarted, milestone) {
+  const sprints = jiraSprintWindows(sprintValue);
   const findAssigned = (timestamp) => sprints.find(({ start, end }) => start <= timestamp && timestamp <= end);
   const assigned = (workStarted <= milestone && findAssigned(workStarted)) || findAssigned(milestone);
   return JIRA_FACT_DATE.format(assigned?.start ?? milestone);
+}
+
+function plannerSprintAt(date) {
+  return Object.entries(PLANNER_SPRINT_RANGES).find(([, [start, end]]) => start <= date && date <= end)?.[0];
+}
+
+function latestAssignedPlannerSprint(sprintValue) {
+  const latest = jiraSprintWindows(sprintValue).sort((a, b) => b.start - a.start)[0];
+  if (!latest) return null;
+  const start = JIRA_FACT_DATE.format(latest.start);
+  const end = Number.isFinite(latest.end) ? JIRA_FACT_DATE.format(latest.end) : start;
+  return plannerSprintAt(start) ||
+    Object.entries(PLANNER_SPRINT_RANGES).find(([, [first, last]]) => start <= last && first <= end)?.[0];
 }
 
 function addJiraFact(fact, completed, issue, role, estimate, sprintField) {
@@ -516,18 +533,20 @@ function addJiraFact(fact, completed, issue, role, estimate, sprintField) {
   const date = research
     ? jiraResearchSprintDate(issue.fields[sprintField], firstJiraStatusAt(issue, JIRA_WORK_STARTED), milestone)
     : JIRA_FACT_DATE.format(milestone);
-  const sprint = Object.entries(PLANNER_SPRINT_RANGES).find(([, [start, end]]) => start <= date && date <= end);
-  if (!sprint) return;
-  const roles = (fact[sprint[0]] ??= {});
+  const sprintId = plannerSprintAt(date);
+  if (!sprintId) return;
+  const roles = (fact[sprintId] ??= {});
   const bucket = (roles[role] ??= { storyPoints: 0, researchPoints: 0 });
   bucket.storyPoints += estimate;
   if (research) bucket.researchPoints += estimate;
+  return sprintId;
 }
 
-async function jiraEpicTotals(epicKey, storyPointsField, sprintField) {
+async function jiraEpicTotals(epicKey, storyPointsField, sprintField, includeTaken) {
   const points = { front: 0, back: 0, qa: 0 };
   const counts = { front: 0, back: 0, qa: 0 };
   const jiraFact = {};
+  const jiraTaken = {};
   const completed = { front: 0, back: 0, qa: 0 };
   const seen = new Set();
   let foundEpic = false;
@@ -561,7 +580,14 @@ async function jiraEpicTotals(epicKey, storyPointsField, sprintField) {
       if (role && !cancelled && typeof estimate === 'number' && Number.isFinite(estimate) && estimate >= 0) {
         points[role] += estimate;
         counts[role] += 1;
-        addJiraFact(jiraFact, completed, issue, role, estimate, sprintField);
+        const factSprint = addJiraFact(jiraFact, completed, issue, role, estimate, sprintField);
+        if (includeTaken && estimate > 0) {
+          const takenSprint = factSprint || latestAssignedPlannerSprint(fields[sprintField]);
+          if (takenSprint) {
+            const taken = (jiraTaken[takenSprint] ??= {});
+            taken[role] = (taken[role] || 0) + estimate;
+          }
+        }
       }
     }
     startAt += page.issues.length;
@@ -575,10 +601,11 @@ async function jiraEpicTotals(epicKey, storyPointsField, sprintField) {
     qa_count: counts.qa,
     jira_fact: jiraFact,
     jira_completed: completed,
+    ...(includeTaken ? { jira_taken: jiraTaken } : {}),
   };
 }
 
-async function refreshJiraTotals(epicKeys) {
+async function refreshJiraTotals(epicKeys, includeTaken) {
   if (!CONFIG.jiraToken && !CONFIG.jiraUser) throw new Error('Не настроен доступ к Jira');
   const fields = await jiraFields();
   const storyPointsField = fields['Story Points'];
@@ -587,7 +614,7 @@ async function refreshJiraTotals(epicKeys) {
   const errors = [];
   for (let index = 0; index < epicKeys.length; index += 4) {
     await Promise.all(epicKeys.slice(index, index + 4).map(async (epicKey) => {
-      try { totals.push(await jiraEpicTotals(epicKey, storyPointsField, fields.Sprint)); }
+      try { totals.push(await jiraEpicTotals(epicKey, storyPointsField, fields.Sprint, includeTaken)); }
       catch (error) { errors.push({ epicKey, error: error.message }); }
     }));
   }
@@ -856,7 +883,7 @@ const server = createServer(async (req, res) => {
         typeof key !== 'string' || !/^[A-Z][A-Z0-9_]*-\d+$/.test(key) || !key.startsWith(`${CONFIG.jiraProject}-`))) {
         return send(res, 400, { ok: false, error: 'Некорректные ключи эпиков Jira' });
       }
-      try { return send(res, 200, { ok: true, ...await refreshJiraTotals(epicKeys) }); }
+      try { return send(res, 200, { ok: true, ...await refreshJiraTotals(epicKeys, body.includeTaken === true) }); }
       catch (error) { return send(res, 502, { ok: false, error: error.message }); }
     }
     if (url.pathname === '/api/refresh-confluence' && req.method === 'POST') {

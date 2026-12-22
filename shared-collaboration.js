@@ -167,10 +167,10 @@ window.addEventListener('planroom:owner-ready', ({ detail }) => {
     const [rows, guestRows] = await Promise.all([
       request(`/${tasksTable}?select=id,payload,position,updated_at&order=position.asc,id.asc`),
       request(`/${guestEstimatesTable}?select=task_id,back,front,qa,updated_at&order=updated_at.desc`),
-      request(`/${jiraTotalsTable}?select=epic_key,front,back,qa,front_count,back_count,qa_count,jira_fact,jira_completed`).then((totals) => {
-        jiraTotals = new Map(totals.map(({ epic_key, front, back, qa, front_count, back_count, qa_count, jira_fact, jira_completed }) => [
+      request(`/${jiraTotalsTable}?select=epic_key,front,back,qa,front_count,back_count,qa_count,jira_fact,jira_completed,jira_taken`).then((totals) => {
+        jiraTotals = new Map(totals.map(({ epic_key, front, back, qa, front_count, back_count, qa_count, jira_fact, jira_completed, jira_taken }) => [
           epic_key,
-          { jiraPoints: { front, back, qa }, jiraEstimatedCounts: { front: front_count, back: back_count, qa: qa_count }, jiraFact: jira_fact, jiraCompleted: jira_completed },
+          { jiraPoints: { front, back, qa }, jiraEstimatedCounts: { front: front_count, back: back_count, qa: qa_count }, jiraFact: jira_fact, jiraCompleted: jira_completed, jiraTaken: jira_taken },
         ]));
       }).catch((error) => console.warn('Не удалось прочитать оценки Jira', error)),
     ]);
@@ -197,7 +197,7 @@ window.addEventListener('planroom:owner-ready', ({ detail }) => {
         const response = await fetch('/api/refresh-jira-points', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ epicKeys: epicKeys.slice(index, index + 60) }),
+          body: JSON.stringify({ epicKeys: epicKeys.slice(index, index + 60), includeTaken: true }),
           signal: AbortSignal.timeout(120000),
         });
         const result = await response.json();
@@ -211,6 +211,9 @@ window.addEventListener('planroom:owner-ready', ({ detail }) => {
         if (!result.totals.every(({ jira_completed }) => jira_completed &&
           ['front', 'back', 'qa'].every((role) => Number.isFinite(jira_completed[role])))) {
           throw new Error('Сервер интеграции не вернул выполненные Story Points');
+        }
+        if (!result.totals.every(({ jira_taken }) => jira_taken && typeof jira_taken === 'object' && !Array.isArray(jira_taken))) {
+          throw new Error('Сервер интеграции не вернул оценки задач, взятых в спринт');
         }
         totals.push(...result.totals);
         errorCount += result.errors.length;
