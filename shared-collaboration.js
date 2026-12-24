@@ -22,6 +22,8 @@ window.addEventListener('planroom:owner-ready', ({ detail }) => {
   const guestEstimatesTable = config.guestEstimatesTable || 'planroom_guest_estimates';
   const bridgeBase = String(config.bridgeBase || 'http://127.0.0.1:4174').replace(/\/$/, '');
   const pollMs = Math.max(5000, Number(config.pollMs || 10000));
+  const jiraRefreshMs = 5 * 60 * 1000;
+  const jiraRetryMs = 60 * 1000;
   let session = null;
   let user = null;
   let isOwner = false;
@@ -34,6 +36,7 @@ window.addEventListener('planroom:owner-ready', ({ detail }) => {
   let authRefreshTimer = null;
   let jiraRefreshInFlight = false;
   let jiraManualRefresh = false;
+  let jiraNextRefreshAt = 0;
   let jiraTotals = new Map();
 
   function jsonHeaders(prefer = '', token = '') {
@@ -181,7 +184,7 @@ window.addEventListener('planroom:owner-ready', ({ detail }) => {
   }
 
   async function refreshJiraPoints({ manual = false } = {}) {
-    if (!isOwner || (!manual && document.visibilityState === 'hidden')) return;
+    if (!isOwner || (!manual && (document.visibilityState === 'hidden' || Date.now() < jiraNextRefreshAt))) return;
     if (jiraRefreshInFlight) {
       if (manual) jiraManualRefresh = true;
       return;
@@ -190,6 +193,7 @@ window.addEventListener('planroom:owner-ready', ({ detail }) => {
     if (!epicKeys.length) return;
     jiraRefreshInFlight = true;
     jiraManualRefresh = manual;
+    jiraNextRefreshAt = Date.now() + jiraRetryMs;
     try {
       const totals = [];
       let errorCount = 0;
@@ -198,10 +202,19 @@ window.addEventListener('planroom:owner-ready', ({ detail }) => {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ epicKeys: epicKeys.slice(index, index + 60), includeTaken: true }),
+          cache: 'no-store',
           signal: AbortSignal.timeout(120000),
         });
         const result = await response.json();
         if (!response.ok || !result.ok) throw new Error(result.error || 'Сервер Jira недоступен');
+        const batch = epicKeys.slice(index, index + 60);
+        if (!Array.isArray(result.totals) || !Array.isArray(result.errors)) {
+          throw new Error('Неполный ответ Jira');
+        }
+        const returned = [...result.totals.map((row) => row.epic_key), ...result.errors.map((row) => row.epicKey)];
+        if (returned.length !== batch.length || new Set(returned).size !== batch.length || returned.some((key) => !batch.includes(key))) {
+          throw new Error('Jira вернула результаты не по всем запрошенным эпикам');
+        }
         if (!result.totals.every((row) => ['front_count', 'back_count', 'qa_count'].every((field) => Number.isInteger(row[field])))) {
           throw new Error('Сервер интеграции не вернул количество оценённых задач');
         }
@@ -226,11 +239,12 @@ window.addEventListener('planroom:owner-ready', ({ detail }) => {
         });
         await poll();
       }
+      jiraNextRefreshAt = Date.now() + (errorCount ? jiraRetryMs : jiraRefreshMs);
       if (jiraManualRefresh && errorCount) showToastSafe(`Jira: обновлено эпиков — ${totals.length}, ошибок — ${errorCount}.`);
       else if (jiraManualRefresh) showToastSafe('Jira: оценки, количество задач и факт обновлены.');
     } catch (error) {
       console.warn('Не удалось обновить оценки Jira', error);
-      if (jiraManualRefresh) showToastSafe('Не удалось обновить Jira. В таблице сохранены последние данные.');
+      if (jiraManualRefresh) showToastSafe('Не удалось обновить Jira. Проверьте подключение к локальному серверу. Показаны последние сохранённые данные.');
     } finally {
       jiraRefreshInFlight = false;
       jiraManualRefresh = false;
@@ -456,11 +470,21 @@ window.addEventListener('planroom:owner-ready', ({ detail }) => {
     const grid = document.querySelector('#ganttGrid'); if (grid) new MutationObserver(() => applyPermissions()).observe(grid, { childList: true }); applyPermissions();
     pollTimer = window.setInterval(() => void poll(), pollMs);
     document.querySelector('#importButton')?.addEventListener('click', () => void refreshJiraPoints({ manual: true }));
+    const refreshOnReturn = () => {
+      if (document.visibilityState === 'hidden') return;
+      void poll();
+      void refreshJiraPoints();
+    };
+    document.addEventListener('visibilitychange', refreshOnReturn);
+    document.querySelector('#factToggle')?.addEventListener('change', (event) => {
+      if (event.target.checked) refreshOnReturn();
+    });
     void refreshJiraPoints();
-    const jiraTimer = window.setInterval(() => void refreshJiraPoints(), 15 * 60 * 1000);
+    const jiraTimer = window.setInterval(() => void refreshJiraPoints(), jiraRetryMs);
     window.addEventListener('beforeunload', () => {
       window.clearInterval(pollTimer);
       window.clearInterval(jiraTimer);
+      document.removeEventListener('visibilitychange', refreshOnReturn);
     }, { once: true });
   }
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init, { once: true }); else void init();
