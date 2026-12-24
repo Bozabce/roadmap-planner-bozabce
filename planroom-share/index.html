@@ -163,6 +163,7 @@ body{font-size:14px}
 .fact-mode span.phase-select.is-research{background-image:none}
 .jira-cell .role-name{flex:0 0 auto}
 .jira-cell .role-value{margin-left:auto}
+.fact-mode .fact-value:not(.fact-zero){background:#e5f4e9;color:#285d39;box-shadow:none}
 .fact-mode .fact-value.fact-zero{background:#f4f6f3;color:#65766e;box-shadow:none}
 .fact-mode span.phase-select{display:grid;place-items:center;padding:0;background-image:none;cursor:default}
 .fact-value{background:#438b68;box-shadow:0 2px 6px rgba(45,105,72,.22)}
@@ -932,7 +933,10 @@ function renderStoryPointPlan(feature, sprint, role, editable) {
     const taken = jiraTakenInSprint(feature, sprint.id, role);
     if (!taken) return `<span class="plan-select plan-static jira-taken" title="${ROLE_LABELS[role]} · взято в спринт по Jira">—</span>`;
     const previous = selected > 0 ? ` <small class="previous-sp">(${formatNumber(selected)})</small>` : '';
-    const tooltip = `${ROLE_LABELS[role]} · взято ${formatNumber(taken)} SP${previous ? `, было в плане ${formatNumber(selected)} SP` : ''}`;
+    const done = factRecord(feature, sprint.id, role)?.storyPoints ?? 0;
+    const planned = previous ? ` · план ${formatNumber(selected)} SP` : '';
+    const actual = feature.jiraFact ? ` · факт ${formatNumber(done)} SP` : '';
+    const tooltip = `${ROLE_LABELS[role]} · взято в спринт ${formatNumber(taken)} SP${planned}${actual}`;
     return `<span class="plan-select plan-static jira-taken has-taken${previous ? ' has-plan' : ''}" title="${tooltip}"><b class="taken-points">${formatNumber(taken)}</b>${previous}</span>`;
   }
   if (!selected && !Number(feature.jiraPoints?.[role])) {
@@ -970,7 +974,8 @@ renderSprintCell = function renderSprintCellWithResearch(feature, sprint) {
       const hasActual = Boolean(fact || research || feature.jiraFact);
       const capacity = sprintCapacityPoints(sprint, role);
       const percent = capacity ? Math.round(points / capacity * 100) : 0;
-      const tooltip = hasActual ? `${formatNumber(points)} SP · ${percent}%` : 'Факт из Jira пока не загружен';
+      const milestone = role === 'qa' ? 'Готово к релизу' : 'Код-ревью';
+      const tooltip = hasActual ? `Факт ${formatNumber(points)} SP · ${percent}% · ${milestone}` : 'Факт из Jira пока не загружен';
       const development = Math.max(0, points - research);
       const value = hasActual ? `<b class="fact-points">${formatNumber(development)} SP</b>` : '<span class="fact-points">—</span>';
       const researchValue = research ? `<span class="fact-research" title="Research · ${formatNumber(research)} SP">R ${formatNumber(research)} SP</span>` : '';
@@ -1008,6 +1013,6 @@ setInterval(() => void hydrateExternalSync(), 7 * 24 * 60 * 60 * 1000);
       pollMs: 10000,
     };
   </script>
-  <script src="../shared-collaboration.js?v=20261222-taken-colors"></script>
+  <script src="../shared-collaboration.js?v=20261224-jira-freshness"></script>
   </body>
 </html>
