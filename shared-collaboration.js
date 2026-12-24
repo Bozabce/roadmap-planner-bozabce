@@ -198,6 +198,7 @@ window.addEventListener('planroom:owner-ready', ({ detail }) => {
       const totals = [];
       let errorCount = 0;
       for (let index = 0; index < epicKeys.length; index += 60) {
+        const checkedAt = new Date().toISOString();
         const response = await fetch('/api/refresh-jira-points', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
@@ -228,7 +229,7 @@ window.addEventListener('planroom:owner-ready', ({ detail }) => {
         if (!result.totals.every(({ jira_taken }) => jira_taken && typeof jira_taken === 'object' && !Array.isArray(jira_taken))) {
           throw new Error('Сервер интеграции не вернул оценки задач, взятых в спринт');
         }
-        totals.push(...result.totals);
+        totals.push(...result.totals.map((row) => ({ ...row, jira_checked_at: checkedAt })));
         errorCount += result.errors.length;
       }
       if (totals.length) {
